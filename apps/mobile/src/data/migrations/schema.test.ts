@@ -41,9 +41,9 @@ function addPet(cols: Record<string, string | number | null> = {}, ownerId = OWN
 describe('migrate', () => {
   it('applies every migration once', async () => {
     const fresh = createDatabase(openNodeConnection());
-    expect(await migrate(fresh)).toEqual({ from: 0, to: 4 });
-    expect(await fresh.read((c) => c.get('PRAGMA user_version'))).toEqual({ user_version: 4 });
-    expect(await migrate(fresh)).toEqual({ from: 4, to: 4 });
+    expect(await migrate(fresh)).toEqual({ from: 0, to: 5 });
+    expect(await fresh.read((c) => c.get('PRAGMA user_version'))).toEqual({ user_version: 5 });
+    expect(await migrate(fresh)).toEqual({ from: 5, to: 5 });
   });
 
   it('refuses a database from a newer app', async () => {

@@ -8,6 +8,8 @@ export type TableName =
   | 'medical_events'
   | 'vaccinations'
   | 'vaccine_due_items'
+  | 'reminder_preferences'
+  | 'zone_prompt'
   | 'change_log';
 
 export interface Database {

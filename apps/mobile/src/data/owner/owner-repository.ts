@@ -60,7 +60,7 @@ async function readRow(c: SqlConnection): Promise<OwnerRow | undefined> {
   return c.get<OwnerRow>('SELECT * FROM owners LIMIT 1');
 }
 
-/** Returns the owner's ID, creating the placeholder owner on first use. */
+/** Returns the owner's ID, creating the placeholder owner (and its reminder preferences) on first use. */
 export async function ensureOwner(c: SqlConnection, deps: DataDeps): Promise<string> {
   const existing = await readRow(c);
   if (existing) return existing.id;
@@ -69,6 +69,11 @@ export async function ensureOwner(c: SqlConnection, deps: DataDeps): Promise<str
   await c.run(
     `INSERT INTO owners (id, display_name, time_zone, weight_unit, created_at, updated_at)
      VALUES (?, NULL, 'UTC', 'KG', ?, ?)`,
+    [id, at, at],
+  );
+  // RM-01: every owner has reminder preferences; `owner.created` covers this row in the log.
+  await c.run(
+    'INSERT INTO reminder_preferences (owner_id, created_at, updated_at) VALUES (?, ?, ?)',
     [id, at, at],
   );
   await recordChange(c, deps, {
