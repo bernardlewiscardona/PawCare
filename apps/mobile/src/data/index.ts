@@ -14,6 +14,9 @@ export type {
   Vaccination,
   CreateVaccinationInput,
   VaccinationPage,
+  ReminderPreferences,
+  UpdateReminderPreferencesInput,
+  TimeZoneChangePreview,
 } from './types';
 export type { OpenResult, PawCareData } from './open';
 export type { TableName } from './database';
