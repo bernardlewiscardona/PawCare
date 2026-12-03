@@ -146,3 +146,36 @@ export interface VaccinationPage {
   data: Vaccination[];
   nextCursor: string | null;
 }
+
+/** RM-01: the owner's reminder settings. Notifications are scheduled on this phone. */
+export interface ReminderPreferences {
+  /** The owner's choice for this phone, not the OS permission (see `src/lib/notifications.ts`). */
+  pushEnabled: boolean;
+  appointmentLeadMinutes: 60 | 1440;
+  vaccineLeadDays: 1 | 7;
+  /** `HH:MM`, in the owner's time zone. */
+  dateOnlyDeliveryTime: string;
+  version: number;
+  updatedAt: string;
+}
+
+export interface UpdateReminderPreferencesInput {
+  version: number;
+  pushEnabled?: boolean;
+  appointmentLeadMinutes?: number;
+  vaccineLeadDays?: number;
+  dateOnlyDeliveryTime?: string;
+}
+
+/** What moves and what stays if the owner's time zone changes to `to`; nothing is saved. */
+export interface TimeZoneChangePreview {
+  from: string;
+  to: string;
+  /** `HH:MM`: the same local time in the new zone. */
+  dateOnlyDeliveryTime: string;
+  nextDateOnlyDelivery: { instant: string; adjustment: 'none' | 'shifted' | 'repeated' };
+  /** The new zone has clock changes this year, so the daylight-saving rules apply. */
+  observesDst: boolean;
+  moves: ('date-only' | 'medication-following-zone')[];
+  stays: ('appointments' | 'medication-fixed-zone')[];
+}
