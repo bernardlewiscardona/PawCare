@@ -18,6 +18,7 @@ export type {
   UpdateReminderPreferencesInput,
   TimeZoneChangePreview,
   ReconcileResult,
+  SourceCheck,
 } from './types';
 export { isDelayed } from './reminders/reconcile';
 export type { OpenResult, PawCareData } from './open';
