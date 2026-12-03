@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { SYNC_WINDOW, syncNotifications, type NotificationScheduler } from './notification-sync';
+import { createRemindersRepository } from '../data/reminders/reminders-repository';
+import { openReadyTestData } from '../data/testing/test-data';
 import type { PushState } from './notifications';
 
 function setup(initial: string[] = []) {
@@ -25,7 +27,9 @@ function setup(initial: string[] = []) {
       scheduled.delete(id);
     },
   };
+  const due = new Set<string>();
   const reminders = {
+    dueOrDelivered: vi.fn(async (ids: string[]) => ids.filter((i) => due.has(i))),
     upcoming: vi.fn(async (_limit: number) => upcoming),
     recordHandoffs: vi.fn(async (ids: string[]) => ids.forEach((i) => handoffs.add(i))),
     clearHandoffs: vi.fn(async (ids: string[]) => {
@@ -35,6 +39,7 @@ function setup(initial: string[] = []) {
   };
   const run = (pushState: PushState) => syncNotifications({ reminders, scheduler, pushState });
   return {
+    due,
     scheduled,
     handoffs,
     failing,
@@ -92,6 +97,38 @@ describe('syncNotifications', () => {
     expect([...t.handoffs]).toEqual(['a']);
   });
 
+  it('leaves a due or delivered notification for the OS to fire when push is on', async () => {
+    const t = setup(['a', 'b']);
+    await t.run('on');
+    t.setUpcoming(['b']);
+    t.due.add('a');
+    const r = await t.run('on');
+    expect(r.canceled).toBe(0);
+    expect([...t.scheduled].sort()).toEqual(['a', 'b']);
+    expect(t.calls.filter((c) => c.startsWith('clear'))).toEqual([]);
+    expect(t.handoffs.has('a')).toBe(true);
+    expect(t.reminders.recordHandoffs).toHaveBeenLastCalledWith(['b']);
+  });
+
+  it('still cancels an unwanted id that is not due or delivered', async () => {
+    const t = setup(['a', 'b']);
+    await t.run('on');
+    t.setUpcoming(['b']);
+    t.due.add('x');
+    expect((await t.run('on')).canceled).toBe(1);
+    expect([...t.scheduled]).toEqual(['b']);
+  });
+
+  it('cancels a due notification when push is off', async () => {
+    const t = setup(['a']);
+    await t.run('on');
+    t.setUpcoming([]);
+    t.due.add('a');
+    expect((await t.run('off')).canceled).toBe(1);
+    expect(t.scheduled.size).toBe(0);
+    expect(t.handoffs.size).toBe(0);
+  });
+
   it('survives one failed schedule and retries it next sync', async () => {
     const t = setup(['a', 'b', 'c']);
     t.failing.add('b');
@@ -135,5 +172,45 @@ describe('syncNotifications', () => {
     const src = readFileSync(new URL('./notification-sync.ts', import.meta.url), 'utf8');
     expect(src).not.toContain("from 'expo-");
     expect(src).not.toContain("from 'react-native'");
+  });
+});
+
+describe('syncNotifications with the real repository', () => {
+  it('keeps the OS notification once its reminder is due and available', async () => {
+    const data = await openReadyTestData({ now: new Date('2026-12-03T00:00:00Z') });
+    const pet = await data.pets.create({ name: 'Mochi', species: 'CAT', birthDate: '2019-03-14' });
+    await data.vaccines.create({
+      petId: pet.id,
+      vaccineName: 'Rabies',
+      administeredOn: '2026-11-20',
+      nextDueOn: '2026-12-20',
+    });
+    const scheduled = new Map<string, Date>();
+    const scheduler: NotificationScheduler = {
+      scheduledIds: async () => [...scheduled.keys()],
+      schedule: async (id, at) => void scheduled.set(id, at),
+      cancel: async (id) => void scheduled.delete(id),
+    };
+    const sync = (r: typeof data.reminders) =>
+      syncNotifications({ reminders: r, scheduler, pushState: 'on' });
+
+    await data.reminders.reconcile();
+    expect(await sync(data.reminders)).toMatchObject({ scheduled: 1, canceled: 0 });
+    const [id, at] = [...scheduled.entries()][0]!;
+    const handoffs = () => data.db.read((c) => c.all('SELECT * FROM notification_handoffs'));
+    expect(await handoffs()).toHaveLength(1);
+
+    const atTrigger = createRemindersRepository(
+      data.db,
+      { ...data.deps, now: () => new Date(at.getTime() + 1000) },
+      data.ownerId,
+    );
+    await atTrigger.reconcile();
+    const row = await data.db.read((c) =>
+      c.get<{ state: string }>('SELECT state FROM reminder_occurrences WHERE id = ?', [id]),
+    );
+    expect(row!.state).toBe('AVAILABLE');
+    expect(await sync(atTrigger)).toMatchObject({ scheduled: 0, canceled: 0 });
+    expect([...scheduled.keys()]).toEqual([id]);
   });
 });

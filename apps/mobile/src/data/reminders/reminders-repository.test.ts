@@ -79,7 +79,66 @@ describe('upcoming', () => {
   });
 });
 
+describe('dueOrDelivered', () => {
+  it('returns this owner ids that are available or pending past their trigger', async () => {
+    const t = await setup();
+    const past = await t.vaccine('2026-12-05', 'Past');
+    const avail = await t.vaccine('2026-12-25', 'Avail');
+    const future = await t.vaccine('2026-12-30', 'Future');
+    const canceled = await t.vaccine('2026-12-26', 'Canceled');
+    const suppressed = await t.vaccine('2026-12-27', 'Suppressed');
+    await t.reminders.reconcile();
+    const id = async (r: { id: string }) => (await t.occurrenceFor(r.id))!.id;
+    const [pastId, availId, futureId, canceledId, suppressedId] = [
+      await id(past),
+      await id(avail),
+      await id(future),
+      await id(canceled),
+      await id(suppressed),
+    ];
+    await t.setState(availId, 'AVAILABLE');
+    await t.setState(canceledId, 'CANCELED');
+    await t.setState(suppressedId, 'SUPPRESSED');
+    const later = createRemindersRepository(
+      t.db,
+      { ...t.deps, now: () => new Date('2026-12-14T00:00:00Z') },
+      t.ownerId,
+    );
+    const all = [pastId, availId, futureId, canceledId, suppressedId, 'unknown'];
+    expect((await later.dueOrDelivered(all)).sort()).toEqual([pastId, availId].sort());
+    expect(await later.dueOrDelivered([])).toEqual([]);
+
+    const other = await addOtherOwnerPet(t.db);
+    const otherRepo = createRemindersRepository(t.db, t.deps, other.ownerId);
+    expect(await otherRepo.dueOrDelivered(all)).toEqual([]);
+  });
+});
+
 describe('handoffs', () => {
+  it('writes a handoff once and leaves watchers alone on repeats', async () => {
+    const t = await setup();
+    const v = await t.vaccine('2026-12-20');
+    await t.reminders.reconcile();
+    const id = (await t.occurrenceFor(v.id))!.id;
+    await t.reminders.recordHandoffs([id]);
+    const first = await t.db.read((c) =>
+      c.get<{ handed_at: string }>('SELECT handed_at FROM notification_handoffs'),
+    );
+    const seen: string[][] = [];
+    t.db.subscribe((tables) => seen.push([...tables]));
+    const later = createRemindersRepository(
+      t.db,
+      { ...t.deps, now: () => new Date('2026-12-04T00:00:00Z') },
+      t.ownerId,
+    );
+    await later.recordHandoffs([id]);
+    const again = await t.db.read((c) =>
+      c.get<{ handed_at: string }>('SELECT handed_at FROM notification_handoffs'),
+    );
+    expect(again).toEqual(first);
+    expect(seen.flat()).not.toContain('reminder_occurrences');
+  });
+
   it('stores only this owner pending ids and clears them', async () => {
     const t = await setup();
     const p = await t.vaccine('2026-12-20', 'P');
