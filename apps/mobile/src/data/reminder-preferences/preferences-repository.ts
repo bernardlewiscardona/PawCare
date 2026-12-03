@@ -126,6 +126,14 @@ async function readRow(c: SqlConnection, ownerId: string): Promise<PreferencesRo
   return row;
 }
 
+/** The owner's preferences, on a connection that is already inside a read or write. */
+export async function readReminderPreferences(
+  c: SqlConnection,
+  ownerId: string,
+): Promise<ReminderPreferences> {
+  return toPreferences(await readRow(c, ownerId));
+}
+
 export function createReminderPreferencesRepository(
   db: Database,
   deps: DataDeps,

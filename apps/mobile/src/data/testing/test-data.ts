@@ -15,6 +15,10 @@ import {
   createReminderPreferencesRepository,
   type ReminderPreferencesRepository,
 } from '../reminder-preferences/preferences-repository';
+import {
+  createRemindersRepository,
+  type RemindersRepository,
+} from '../reminders/reminders-repository';
 import { openNodeConnection } from './node-sqlite';
 
 export async function openTestData(options: { now?: Date } = {}): Promise<{
@@ -25,6 +29,7 @@ export async function openTestData(options: { now?: Date } = {}): Promise<{
   medical: MedicalRepository;
   vaccines: VaccineRepository;
   reminderPreferences: ReminderPreferencesRepository;
+  reminders: RemindersRepository;
   ownerId: string;
 }> {
   const db = createDatabase(openNodeConnection());
@@ -45,6 +50,7 @@ export async function openTestData(options: { now?: Date } = {}): Promise<{
     medical: createMedicalRepository(db, deps, ownerId),
     vaccines: createVaccineRepository(db, deps, ownerId),
     reminderPreferences: createReminderPreferencesRepository(db, deps, ownerId),
+    reminders: createRemindersRepository(db, deps, ownerId),
     ownerId,
   };
 }
