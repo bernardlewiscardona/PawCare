@@ -22,13 +22,25 @@ function formatter(zone: string): Intl.DateTimeFormat {
   return f;
 }
 
-/** The zone's wall time at instant `t`, read as if it were UTC, to the minute. */
-function wallTime(zone: string, t: number): number {
+/**
+ * A formatted wall time, read as if it were UTC, to the minute. Engines differ (Hermes on the
+ * phone, V8 in tests): an `h24` clock writes midnight as hour 24 of the same day, and an engine
+ * that ignores `hourCycle` adds a day period. The first is read as hour 0; the second throws
+ * rather than returning an instant 12 hours off.
+ */
+export function wallTimeFromParts(formatted: readonly Intl.DateTimeFormatPart[]): number {
   const parts: Record<string, number> = {};
-  for (const p of formatter(zone).formatToParts(new Date(t))) {
+  for (const p of formatted) {
+    if (p.type === 'dayPeriod') throw new Error('Intl returned 12-hour time; expected 24-hour.');
     if (p.type !== 'literal') parts[p.type] = Number(p.value);
   }
-  return Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!);
+  const hour = parts.hour === 24 ? 0 : parts.hour!;
+  return Date.UTC(parts.year!, parts.month! - 1, parts.day!, hour, parts.minute!);
+}
+
+/** The zone's wall time at instant `t`, read as if it were UTC, to the minute. */
+function wallTime(zone: string, t: number): number {
+  return wallTimeFromParts(formatter(zone).formatToParts(new Date(t)));
 }
 
 /** The zone's UTC offset at instant `t`, in milliseconds (whole minutes). */

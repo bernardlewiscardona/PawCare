@@ -1,4 +1,4 @@
-import { observesDst, resolveLocalTime, sameClock } from './zone-time.js';
+import { observesDst, resolveLocalTime, sameClock, wallTimeFromParts } from './zone-time.js';
 
 describe('resolveLocalTime', () => {
   it('resolves an ordinary local time', () => {
@@ -60,4 +60,33 @@ describe('sameClock', () => {
     expect(sameClock('Europe/Malta', 'Europe/London', from)).toBe(false));
   it('tells apart zones that only match in winter', () =>
     expect(sameClock('Europe/London', 'Africa/Abidjan', from)).toBe(false));
+});
+
+describe('wallTimeFromParts', () => {
+  const parts = (
+    hour: string,
+    extra: Intl.DateTimeFormatPart[] = [],
+  ): Intl.DateTimeFormatPart[] => [
+    { type: 'month', value: '12' },
+    { type: 'literal', value: '/' },
+    { type: 'day', value: '03' },
+    { type: 'literal', value: '/' },
+    { type: 'year', value: '2026' },
+    { type: 'literal', value: ', ' },
+    { type: 'hour', value: hour },
+    { type: 'literal', value: ':' },
+    { type: 'minute', value: '30' },
+    ...extra,
+  ];
+
+  it('reads a 24-hour wall time', () =>
+    expect(wallTimeFromParts(parts('14'))).toBe(Date.UTC(2026, 11, 3, 14, 30)));
+
+  it('reads hour 24 (an engine using h24) as midnight of the same day', () =>
+    expect(wallTimeFromParts(parts('24'))).toBe(Date.UTC(2026, 11, 3, 0, 30)));
+
+  it('fails loudly on 12-hour output instead of returning a wrong instant', () =>
+    expect(() => wallTimeFromParts(parts('02', [{ type: 'dayPeriod', value: 'PM' }]))).toThrow(
+      /12-hour/,
+    ));
 });

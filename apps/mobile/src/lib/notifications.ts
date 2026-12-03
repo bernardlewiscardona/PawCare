@@ -16,15 +16,20 @@ export interface NotificationPermissions {
   openSettings(): Promise<void>;
 }
 
-/** What the screens show. `blocked`: the owner chose on, but the phone doesn't allow it. */
-export type PushState = 'on' | 'off' | 'blocked';
+/**
+ * What the screens show when the owner chose on but the phone doesn't allow it yet:
+ * `needs-permission` → call `requestPushPermission` (the phone can still ask, e.g. after Android
+ * reset an unused app's permissions); `blocked` → only the phone's settings can allow it.
+ */
+export type PushState = 'on' | 'off' | 'needs-permission' | 'blocked';
 
 export function pushState(
   prefs: Pick<ReminderPreferences, 'pushEnabled'>,
   os: OsPermission,
 ): PushState {
   if (!prefs.pushEnabled) return 'off';
-  return os.status === 'granted' ? 'on' : 'blocked';
+  if (os.status === 'granted') return 'on';
+  return os.canAskAgain ? 'needs-permission' : 'blocked';
 }
 
 /**
