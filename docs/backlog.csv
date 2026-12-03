@@ -36,8 +36,12 @@ AP-04,Cancel a recorded appointment,User Story,AP,High,Proposed,AP-01 RM-02,docs
 AP-05,Record appointment outcomes,User Story,AP,High,Proposed,AP-01 RM-02,docs/spec/epics/AP.md
 RM-01,Set reminder preferences and device permissions,User Story,RM,High,In Review,PF-01,docs/spec/epics/RM.md
 RM-01-APP,Reminder settings screens and zone prompts on the phone data layer,Task,RM,High,Proposed,RM-01 LOCAL-01,docs/spec/epics/RM.md
-RM-01-REGEN,Regenerate owner-local reminders after a time-zone change,Task,RM,High,Proposed,RM-01 RM-02 VC-02,docs/spec/epics/RM.md
-RM-02,Generate and deliver source-based reminders,User Story,RM,High,Proposed,,docs/spec/epics/RM.md
+RM-01-REGEN,Regenerate owner-local reminders after a time-zone change,Task,RM,High,Proposed,RM-01 RM-02 RM-02-RX,docs/spec/epics/RM.md
+RM-02,Generate and deliver source-based reminders,User Story,RM,High,In Review,,docs/spec/epics/RM.md
+RM-02-RX,Prescription dose reminders and exact alarms,Task,RM,High,Proposed,VC-02 RM-02,docs/spec/epics/RM.md
+RM-02-AP,Appointment reminders,Task,RM,High,Proposed,AP-01 RM-02,docs/spec/epics/RM.md
+RM-02-IN,Inventory alert reminders,Task,RM,High,Proposed,IN-04 RM-02,docs/spec/epics/RM.md
+RM-02-APP,Notification tap routing and delayed label,Task,RM,High,Proposed,RM-02 RM-04,docs/spec/epics/RM.md
 RM-03,Create and manage a custom reminder,User Story,RM,Medium,Proposed,PF-02 RM-01 RM-02,docs/spec/epics/RM.md
 RM-04,Review and act on reminder occurrences,User Story,RM,High,Proposed,RM-02 RM-03,docs/spec/epics/RM.md
 IN-01,Register household pet supplies,User Story,IN,Medium,Proposed,FN-01 PF-02,docs/spec/epics/IN.md
