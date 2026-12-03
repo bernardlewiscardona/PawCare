@@ -9,6 +9,7 @@ import {
   localDate,
   observesDst,
   resolveLocalTime,
+  sameClock,
 } from '@pawcare/core';
 import { recordChange } from '../change-log';
 import type { Database } from '../database';
@@ -204,12 +205,45 @@ export function createReminderPreferencesRepository(
       };
     },
 
-    async zonePrompt() {
-      throw new Error('not implemented');
+    async zonePrompt(phoneZone) {
+      if (typeof phoneZone !== 'string' || isRuleError(checkTimeZone(phoneZone))) return null;
+      const state = await db.read(async (c) => ({
+        owner: await c.get<{ time_zone: string; profile_completed_at: string | null }>(
+          'SELECT time_zone, profile_completed_at FROM owners WHERE id = ?',
+          [ownerId],
+        ),
+        declined: await c.get<{ declined_zone: string }>(
+          'SELECT declined_zone FROM zone_prompt WHERE owner_id = ?',
+          [ownerId],
+        ),
+      }));
+      // Before profile setup the zone is the 'UTC' placeholder: nothing to move yet.
+      if (!state.owner || state.owner.profile_completed_at === null) return null;
+
+      if (sameClock(state.owner.time_zone, phoneZone, deps.now())) {
+        // Back home: forget the declined zone so the next trip asks again.
+        if (state.declined) {
+          await db.write(['zone_prompt'], (c) =>
+            c.run('DELETE FROM zone_prompt WHERE owner_id = ?', [ownerId]),
+          );
+        }
+        return null;
+      }
+      if (state.declined?.declined_zone === phoneZone) return null;
+      return { phoneZone };
     },
 
-    async declineZone() {
-      throw new Error('not implemented');
+    async declineZone(phoneZone) {
+      const zone = typeof phoneZone === 'string' ? checkTimeZone(phoneZone) : checkTimeZone('');
+      if (isRuleError(zone)) throw validationFailed({ phoneZone: [zone.error] });
+      // A phone preference, like pet_selection: no version and no change_log row.
+      await db.write(['zone_prompt'], (c) =>
+        c.run(
+          `INSERT INTO zone_prompt (owner_id, declined_zone) VALUES (?, ?)
+           ON CONFLICT (owner_id) DO UPDATE SET declined_zone = excluded.declined_zone`,
+          [ownerId, zone],
+        ),
+      );
     },
   };
 }
