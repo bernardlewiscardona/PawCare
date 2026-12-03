@@ -29,7 +29,9 @@ export async function openTestData(options: { now?: Date } = {}): Promise<{
     newId: createUuidV7((n) => crypto.getRandomValues(new Uint8Array(n))),
     now: () => fixed,
   };
-  const ownerId = await db.write(['owners', 'change_log'], (c) => ensureOwner(c, deps));
+  const ownerId = await db.write(['owners', 'reminder_preferences', 'change_log'], (c) =>
+    ensureOwner(c, deps),
+  );
   return {
     db,
     deps,

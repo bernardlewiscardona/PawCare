@@ -170,7 +170,9 @@ export async function openPawCareData(env: OpenEnv): Promise<OpenResult> {
 
     step = 'owner';
     const deps: DataDeps = { newId: createUuidV7(env.randomBytes), now: env.now };
-    const ownerId = await db.write(['owners', 'change_log'], (c) => ensureOwner(c, deps));
+    const ownerId = await db.write(['owners', 'reminder_preferences', 'change_log'], (c) =>
+      ensureOwner(c, deps),
+    );
 
     const open = connection;
     return {

@@ -4,7 +4,7 @@ import type { SqlConnection, SqlValue } from '../sql';
 import { openNodeConnection } from '../testing/node-sqlite';
 import { migration0001 } from './0001-owner-and-pets';
 import { migration0002 } from './0002-pet-selection';
-import { migrate } from './index';
+import { LATEST_VERSION, migrate } from './index';
 
 const OWNER = '01900000-0000-7000-8000-000000000001';
 const OTHER_OWNER = '01900000-0000-7000-8000-000000000009';
@@ -196,7 +196,7 @@ describe('upgrade from version 2', () => {
     }
     const before = await old.all('SELECT * FROM change_log ORDER BY id');
 
-    expect(await migrate(createDatabase(old))).toEqual({ from: 2, to: 4 });
+    expect(await migrate(createDatabase(old))).toEqual({ from: 2, to: LATEST_VERSION });
     expect(await old.all('SELECT * FROM change_log ORDER BY id')).toEqual(before);
     await expect(old.run('DELETE FROM change_log')).rejects.toThrow(/append-only/);
   });
