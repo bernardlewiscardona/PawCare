@@ -7,8 +7,8 @@ import {
   checkVaccineLead,
   isRuleError,
   localDate,
+  nextDeliveryAt,
   observesDst,
-  resolveLocalTime,
   sameClock,
 } from '@pawcare/core';
 import { recordChange } from '../change-log';
@@ -110,12 +110,6 @@ function normalizeChanges(input: UpdateReminderPreferencesInput): Changes {
   return changes;
 }
 
-/** The calendar day after `date` (`YYYY-MM-DD`). */
-function nextDay(date: string): string {
-  const [y, m, d] = date.split('-').map(Number);
-  return new Date(Date.UTC(y!, m! - 1, d! + 1)).toISOString().slice(0, 10);
-}
-
 async function ownerZone(c: SqlConnection, ownerId: string): Promise<string> {
   const row = await c.get<{ time_zone: string }>('SELECT time_zone FROM owners WHERE id = ?', [
     ownerId,
@@ -188,18 +182,14 @@ export function createReminderPreferencesRepository(
 
       // The next delivery still ahead of now, on the new zone's calendar.
       const now = deps.now();
-      const today = localDate(to, now);
-      let next = resolveLocalTime(today, prefs.dateOnlyDeliveryTime, to);
-      if (Date.parse(next.instant) <= now.getTime()) {
-        next = resolveLocalTime(nextDay(today), prefs.dateOnlyDeliveryTime, to);
-      }
+      const next = nextDeliveryAt(prefs.dateOnlyDeliveryTime, to, now);
 
       return {
         from,
         to,
         dateOnlyDeliveryTime: prefs.dateOnlyDeliveryTime,
         nextDateOnlyDelivery: next,
-        observesDst: observesDst(to, Number(today.slice(0, 4))),
+        observesDst: observesDst(to, Number(localDate(to, now).slice(0, 4))),
         moves: ['date-only', 'medication-following-zone'],
         stays: ['appointments', 'medication-fixed-zone'],
       };

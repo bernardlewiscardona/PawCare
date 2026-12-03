@@ -1,4 +1,39 @@
-import { observesDst, resolveLocalTime, sameClock, wallTimeFromParts } from './zone-time.js';
+import {
+  addDays,
+  nextDeliveryAt,
+  nextLocalMidnight,
+  observesDst,
+  resolveLocalTime,
+  sameClock,
+  wallTimeFromParts,
+} from './zone-time.js';
+
+describe('addDays', () => {
+  it('moves across month and year ends, forwards and back', () => {
+    expect(addDays('2026-03-01', -1)).toBe('2026-02-28');
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+  });
+});
+
+describe('nextDeliveryAt', () => {
+  it("is today's time while it is still ahead, else tomorrow's", () => {
+    expect(nextDeliveryAt('09:00', 'Asia/Manila', new Date('2026-12-03T00:59:00Z'))).toEqual({
+      instant: '2026-12-03T01:00:00.000Z',
+      adjustment: 'none',
+    });
+    expect(nextDeliveryAt('09:00', 'Asia/Manila', new Date('2026-12-03T01:00:00Z')).instant).toBe(
+      '2026-12-04T01:00:00.000Z',
+    );
+  });
+});
+
+describe('nextLocalMidnight', () => {
+  it("is the start of the zone's next day", () => {
+    expect(nextLocalMidnight('Asia/Manila', new Date('2026-12-03T08:00:00Z'))).toBe(
+      '2026-12-03T16:00:00.000Z',
+    );
+  });
+});
 
 describe('resolveLocalTime', () => {
   it('resolves an ordinary local time', () => {

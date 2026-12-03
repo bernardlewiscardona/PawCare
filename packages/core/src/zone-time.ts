@@ -1,3 +1,5 @@
+import { localDate } from './local-date.js';
+
 /** How a local wall time was turned into an instant (RM-01 daylight-saving rules). */
 export type LocalTimeAdjustment = 'none' | 'shifted' | 'repeated';
 
@@ -84,6 +86,29 @@ export function resolveLocalTime(
     else lo = mid + 1;
   }
   return { instant: new Date(lo * MINUTE).toISOString(), adjustment: 'shifted' };
+}
+
+/** The calendar date `days` after `date` (`YYYY-MM-DD`); negative moves back. */
+export function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y!, m! - 1, d! + days)).toISOString().slice(0, 10);
+}
+
+/** The next `time` in `zone` strictly after `now`: today's if still ahead, else tomorrow's. */
+export function nextDeliveryAt(
+  time: string,
+  zone: string,
+  now: Date,
+): { instant: string; adjustment: LocalTimeAdjustment } {
+  const today = localDate(zone, now);
+  const next = resolveLocalTime(today, time, zone);
+  if (Date.parse(next.instant) > now.getTime()) return next;
+  return resolveLocalTime(addDays(today, 1), time, zone);
+}
+
+/** The instant (ISO UTC) at which the zone's next calendar day begins. */
+export function nextLocalMidnight(zone: string, now: Date): string {
+  return resolveLocalTime(addDays(localDate(zone, now), 1), '00:00', zone).instant;
 }
 
 /** True when the zone's UTC offset differs between 1 January and 1 July of `year`. */
