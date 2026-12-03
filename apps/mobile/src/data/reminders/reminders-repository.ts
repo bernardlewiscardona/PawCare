@@ -1,13 +1,25 @@
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
-import type { ReconcileResult } from '../types';
+import type { ReconcileResult, SourceCheck } from '../types';
 import { reconcile } from './reconcile';
 import type { SourceAdapter } from './source';
 import { vaccineSource } from './vaccine-source';
 
 export interface RemindersRepository {
   reconcile(): Promise<ReconcileResult>;
+  /** Pending, current-version occurrences still to come, soonest first (limit clamped to 1-100). */
+  upcoming(limit: number): Promise<{ occurrenceId: string; triggerAt: string }[]>;
+  /** Remember which pending occurrences the OS has been given. Phone-only, no change_log. */
+  recordHandoffs(occurrenceIds: readonly string[]): Promise<void>;
+  clearHandoffs(occurrenceIds: readonly string[]): Promise<void>;
+  /** Re-check a reminder's source on open. Never says why it is unavailable. */
+  checkSource(occurrenceId: string): Promise<SourceCheck>;
 }
+
+const CURRENT_VERSION =
+  's.owner_id = o.owner_id AND s.id = o.schedule_id AND s.schedule_version = o.schedule_version';
+const VACCINE_KEY = /^vaccine-due:([^:]+):(\d{4}-\d{2}-\d{2})$/;
+const marks = (n: number) => Array.from({ length: n }, () => '?').join(', ');
 
 export function createRemindersRepository(
   db: Database,
@@ -20,5 +32,78 @@ export function createRemindersRepository(
       db.write(['reminder_schedules', 'reminder_occurrences', 'notification_handoffs'], (c) =>
         reconcile(c, deps, ownerId, adapters),
       ),
+
+    upcoming: async (limit) => {
+      const n = Math.min(100, Math.max(1, Math.trunc(Number.isFinite(limit) ? limit : 1)));
+      const now = deps.now().toISOString();
+      const rows = await db.read((c) =>
+        c.all<{ id: string; trigger_at_utc: string }>(
+          `SELECT o.id AS id, o.trigger_at_utc AS trigger_at_utc
+             FROM reminder_occurrences o
+             JOIN reminder_schedules s ON ${CURRENT_VERSION}
+            WHERE o.owner_id = ? AND o.state = 'PENDING' AND o.trigger_at_utc > ?
+            ORDER BY o.trigger_at_utc, o.id
+            LIMIT ?`,
+          [ownerId, now, n],
+        ),
+      );
+      return rows.map((r) => ({ occurrenceId: r.id, triggerAt: r.trigger_at_utc }));
+    },
+
+    recordHandoffs: async (ids) => {
+      if (ids.length === 0) return;
+      const at = deps.now().toISOString();
+      await db.write(['reminder_occurrences', 'notification_handoffs'], (c) =>
+        c.run(
+          `INSERT INTO notification_handoffs (occurrence_id, owner_id, handed_at)
+           SELECT o.id, o.owner_id, ? FROM reminder_occurrences o
+            WHERE o.owner_id = ? AND o.state = 'PENDING' AND o.id IN (${marks(ids.length)})
+           ON CONFLICT (occurrence_id) DO UPDATE SET handed_at = excluded.handed_at`,
+          [at, ownerId, ...ids],
+        ),
+      );
+    },
+
+    clearHandoffs: async (ids) => {
+      if (ids.length === 0) return;
+      await db.write(['notification_handoffs'], (c) =>
+        c.run(
+          `DELETE FROM notification_handoffs WHERE owner_id = ? AND occurrence_id IN (${marks(ids.length)})`,
+          [ownerId, ...ids],
+        ),
+      );
+    },
+
+    checkSource: async (occurrenceId) => {
+      const unavailable: SourceCheck = { available: false };
+      const occ = await db.read((c) =>
+        c.get<{ occurrence_key: string; care_record_id: string }>(
+          `SELECT o.occurrence_key AS occurrence_key, s.care_record_id AS care_record_id
+             FROM reminder_occurrences o
+             JOIN reminder_schedules s ON ${CURRENT_VERSION}
+            WHERE o.owner_id = ? AND o.id = ? AND o.state IN ('PENDING', 'AVAILABLE')
+              AND s.care_record_kind = 'VACCINE'`,
+          [ownerId, occurrenceId],
+        ),
+      );
+      const match = occ ? VACCINE_KEY.exec(occ.occurrence_key) : null;
+      if (!occ || !match) return unavailable;
+      const row = await db.read((c) =>
+        c.get<{ pet_id: string; record_id: string }>(
+          `SELECT d.pet_id AS pet_id, d.vaccination_id AS record_id
+             FROM vaccine_due_items d
+             JOIN care_records r ON r.owner_id = d.owner_id AND r.id = d.vaccination_id
+             JOIN pets p ON p.owner_id = d.owner_id AND p.id = d.pet_id
+            WHERE d.owner_id = ? AND d.id = ? AND d.due_on = ?
+              AND d.vaccination_id = ?
+              AND d.fulfilled_by_vaccination_id IS NULL
+              AND r.status = 'ACTIVE' AND p.archived_at IS NULL`,
+          [ownerId, match[1]!, match[2]!, occ.care_record_id],
+        ),
+      );
+      return row
+        ? { available: true, kind: 'VACCINE', petId: row.pet_id, recordId: row.record_id }
+        : unavailable;
+    },
   };
 }

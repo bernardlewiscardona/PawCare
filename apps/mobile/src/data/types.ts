@@ -187,3 +187,7 @@ export interface ReconcileResult {
   suppressed: number;
   available: number;
 }
+
+/** RM-02: the result of re-checking a reminder's source when the owner opens it. */
+export type SourceCheck =
+  { available: true; kind: 'VACCINE'; petId: string; recordId: string } | { available: false };
