@@ -278,6 +278,54 @@ describe('reconcile: late reminders', () => {
       }),
     ]);
   });
+
+  it('moves an on-time reminder to the next delivery when a new lead puts its time in the past', async () => {
+    const { vaccine, reminders, occurrences, at, reminderPreferences } = await setup();
+    await reminderPreferences.update({ version: 1, vaccineLeadDays: 1 });
+    await vaccine('2026-12-20');
+    await reminders.reconcile(); // on time: 2026-12-19T01:00Z
+    // Lead 7 puts the planned time at 2026-12-13T01:00Z, already passed on 12-14.
+    await reminderPreferences.update({ version: 2, vaccineLeadDays: 7 });
+
+    expect(await at('2026-12-14T00:00:00.000Z').reconcile()).toEqual({
+      ...ZEROS,
+      added: 1,
+      canceled: 1,
+    });
+    expect(
+      (await occurrences()).map((o) => [o.schedule_version, o.state, o.trigger_at_utc]),
+    ).toEqual([
+      [1, 'CANCELED', '2026-12-19T01:00:00.000Z'],
+      [2, 'PENDING', '2026-12-14T01:00:00.000Z'],
+    ]);
+  });
+
+  it('cancels a future reminder once its source is overdue, and adds nothing for it', async () => {
+    const { vaccine, at, occurrences, schedules } = await setup();
+    const v = await vaccine();
+    let late = false;
+    const fake: SourceAdapter = {
+      kind: 'VACCINE',
+      desired: async () => [
+        {
+          careRecordId: v.id,
+          kind: 'VACCINE',
+          occurrenceKey: 'due:a',
+          plannedTrigger: late ? '2026-12-02T01:00:00.000Z' : '2026-12-13T01:00:00.000Z',
+          lateTrigger: null,
+        },
+      ],
+    };
+    const now = START.toISOString();
+    await at(now, [fake]).reconcile();
+    late = true;
+
+    expect(await at(now, [fake]).reconcile()).toEqual({ ...ZEROS, canceled: 1 });
+    expect((await schedules())[0]!.schedule_version).toBe(2);
+    expect((await occurrences()).map((o) => [o.schedule_version, o.state])).toEqual([
+      [1, 'CANCELED'],
+    ]);
+  });
 });
 
 describe('reconcile: many keys on one schedule', () => {
