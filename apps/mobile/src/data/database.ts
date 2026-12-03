@@ -10,6 +10,9 @@ export type TableName =
   | 'vaccine_due_items'
   | 'reminder_preferences'
   | 'zone_prompt'
+  | 'reminder_schedules'
+  | 'reminder_occurrences'
+  | 'notification_handoffs'
   | 'change_log';
 
 export interface Database {
