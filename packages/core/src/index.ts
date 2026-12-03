@@ -24,6 +24,16 @@ export {
   normalizeMedicalTitle,
   normalizeProviderName,
 } from './medical-rules.js';
+export {
+  APPOINTMENT_LEAD_MINUTES,
+  DEFAULT_APPOINTMENT_LEAD_MINUTES,
+  DEFAULT_DATE_ONLY_DELIVERY_TIME,
+  DEFAULT_VACCINE_LEAD_DAYS,
+  VACCINE_LEAD_DAYS,
+  checkAppointmentLead,
+  checkDeliveryTime,
+  checkVaccineLead,
+} from './reminder-rules.js';
 export { createUuidV7 } from './uuidv7.js';
 export {
   checkNextDueDate,
