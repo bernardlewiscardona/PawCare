@@ -3,8 +3,12 @@ import {
   type RuleError,
   checkAppointmentLead,
   checkDeliveryTime,
+  checkTimeZone,
   checkVaccineLead,
   isRuleError,
+  localDate,
+  observesDst,
+  resolveLocalTime,
 } from '@pawcare/core';
 import { recordChange } from '../change-log';
 import type { Database } from '../database';
@@ -105,6 +109,20 @@ function normalizeChanges(input: UpdateReminderPreferencesInput): Changes {
   return changes;
 }
 
+/** The calendar day after `date` (`YYYY-MM-DD`). */
+function nextDay(date: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y!, m! - 1, d! + 1)).toISOString().slice(0, 10);
+}
+
+async function ownerZone(c: SqlConnection, ownerId: string): Promise<string> {
+  const row = await c.get<{ time_zone: string }>('SELECT time_zone FROM owners WHERE id = ?', [
+    ownerId,
+  ]);
+  if (!row) throw notFound();
+  return row.time_zone;
+}
+
 async function readRow(c: SqlConnection, ownerId: string): Promise<PreferencesRow> {
   const row = await c.get<PreferencesRow>('SELECT * FROM reminder_preferences WHERE owner_id = ?', [
     ownerId,
@@ -159,8 +177,31 @@ export function createReminderPreferencesRepository(
       });
     },
 
-    async previewTimeZoneChange() {
-      throw new Error('not implemented');
+    async previewTimeZoneChange(timeZone) {
+      const to = typeof timeZone === 'string' ? checkTimeZone(timeZone) : checkTimeZone('');
+      if (isRuleError(to)) throw validationFailed({ timeZone: [to.error] });
+      const { from, prefs } = await db.read(async (c) => ({
+        from: await ownerZone(c, ownerId),
+        prefs: toPreferences(await readRow(c, ownerId)),
+      }));
+
+      // The next delivery still ahead of now, on the new zone's calendar.
+      const now = deps.now();
+      const today = localDate(to, now);
+      let next = resolveLocalTime(today, prefs.dateOnlyDeliveryTime, to);
+      if (Date.parse(next.instant) <= now.getTime()) {
+        next = resolveLocalTime(nextDay(today), prefs.dateOnlyDeliveryTime, to);
+      }
+
+      return {
+        from,
+        to,
+        dateOnlyDeliveryTime: prefs.dateOnlyDeliveryTime,
+        nextDateOnlyDelivery: next,
+        observesDst: observesDst(to, Number(today.slice(0, 4))),
+        moves: ['date-only', 'medication-following-zone'],
+        stays: ['appointments', 'medication-fixed-zone'],
+      };
     },
 
     async zonePrompt() {
