@@ -80,7 +80,7 @@ export function createRemindersRepository(
         c.get<{ occurrence_key: string; care_record_id: string }>(
           `SELECT o.occurrence_key AS occurrence_key, s.care_record_id AS care_record_id
              FROM reminder_occurrences o
-             JOIN reminder_schedules s ON ${CURRENT_VERSION}
+             JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
             WHERE o.owner_id = ? AND o.id = ? AND o.state IN ('PENDING', 'AVAILABLE')
               AND s.care_record_kind = 'VACCINE'`,
           [ownerId, occurrenceId],

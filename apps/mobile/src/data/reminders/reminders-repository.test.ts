@@ -123,6 +123,20 @@ describe('checkSource', () => {
     expect(await t.reminders.checkSource(t.id)).toEqual(yes);
   });
 
+  it('stays available for a delivered occurrence of an older schedule version', async () => {
+    const t = await eligible();
+    await t.setState(t.id, 'AVAILABLE');
+    await t.sql('UPDATE reminder_schedules SET schedule_version = 2 WHERE care_record_id = ?', [
+      t.v.id,
+    ]);
+    expect(await t.reminders.checkSource(t.id)).toEqual({
+      available: true,
+      kind: 'VACCINE',
+      petId: t.pet.id,
+      recordId: t.v.id,
+    });
+  });
+
   it('is unavailable once fulfilled', async () => {
     const t = await eligible();
     const next = await t.vaccine('2027-06-01', 'Other');
