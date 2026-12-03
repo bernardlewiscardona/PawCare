@@ -145,8 +145,13 @@ async function scheduleSource(
     if (row?.state === 'PENDING') {
       // Its trigger has passed (the OS may have shown it): step 5 delivers it; never move it.
       if (row.trigger_at_utc <= p.now) continue;
-      // On time, or a late adjustment still ahead.
-      if (row.trigger_at_utc === item.plannedTrigger || item.plannedTrigger <= p.now) {
+      // On time, or an earlier late adjustment still ahead (never pushed later). A row that
+      // merely lies ahead of a passed planned time was made under old settings: it moves.
+      const lateAdjustment =
+        item.plannedTrigger <= p.now &&
+        item.lateTrigger !== null &&
+        row.trigger_at_utc <= item.lateTrigger;
+      if (row.trigger_at_utc === item.plannedTrigger || lateAdjustment) {
         plan.push({ key: item.occurrenceKey, trigger: row.trigger_at_utc, kept: true });
         continue;
       }
