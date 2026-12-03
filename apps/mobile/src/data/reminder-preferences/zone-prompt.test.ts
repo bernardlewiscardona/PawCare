@@ -38,6 +38,15 @@ describe('reminderPreferences.zonePrompt', () => {
     });
   });
 
+  it('treats a declined zone as covering zones on the same clock', async () => {
+    const { reminderPreferences } = await openReadyTestData();
+    await reminderPreferences.declineZone('Europe/Paris');
+    expect(await reminderPreferences.zonePrompt('Europe/Berlin')).toBeNull();
+    expect(await reminderPreferences.zonePrompt('Europe/London')).toEqual({
+      phoneZone: 'Europe/London',
+    });
+  });
+
   it("forgets the declined zone once the phone is back on the owner's clock", async () => {
     const data = await openReadyTestData();
     await data.reminderPreferences.declineZone('Europe/Malta');

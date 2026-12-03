@@ -229,7 +229,10 @@ export function createReminderPreferencesRepository(
         }
         return null;
       }
-      if (state.declined?.declined_zone === phoneZone) return null;
+      // "Keep my zone" covers every zone on the declined zone's clock (Paris, then Berlin).
+      if (state.declined && sameClock(state.declined.declined_zone, phoneZone, deps.now())) {
+        return null;
+      }
       return { phoneZone };
     },
 

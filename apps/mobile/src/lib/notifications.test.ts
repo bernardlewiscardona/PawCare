@@ -82,10 +82,14 @@ describe('pushState', () => {
     expect(pushState({ pushEnabled: true }, GRANTED)).toBe('on');
   });
 
-  it('is blocked when the owner chose it but the phone does not allow it', () => {
-    for (const os of [UNDECIDED, DENIED, DENIED_FOR_GOOD]) {
-      expect(pushState({ pushEnabled: true }, os)).toBe('blocked');
+  it('needs permission when the owner chose it and the phone can still ask', () => {
+    for (const os of [UNDECIDED, DENIED]) {
+      expect(pushState({ pushEnabled: true }, os)).toBe('needs-permission');
     }
+  });
+
+  it('is blocked when only the phone settings can allow it', () => {
+    expect(pushState({ pushEnabled: true }, DENIED_FOR_GOOD)).toBe('blocked');
   });
 });
 
