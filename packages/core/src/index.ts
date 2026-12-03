@@ -35,7 +35,14 @@ export {
   checkVaccineLead,
 } from './reminder-rules.js';
 export { createUuidV7 } from './uuidv7.js';
-export { observesDst, resolveLocalTime, sameClock } from './zone-time.js';
+export {
+  addDays,
+  nextDeliveryAt,
+  nextLocalMidnight,
+  observesDst,
+  resolveLocalTime,
+  sameClock,
+} from './zone-time.js';
 export type { LocalTimeAdjustment } from './zone-time.js';
 export {
   checkNextDueDate,
