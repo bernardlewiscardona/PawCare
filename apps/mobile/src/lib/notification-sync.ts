@@ -21,7 +21,8 @@ export interface SyncResult {
 
 /**
  * Makes the scheduled set equal the next `SYNC_WINDOW` pending reminders when push is `on`, and
- * empty otherwise. One failing item never stops the rest; the next sync retries it.
+ * empty otherwise. One failing item never stops the rest; the next sync retries it. Rejects if
+ * `scheduledIds`, `upcoming`, `clearHandoffs` or `recordHandoffs` throw (the runner catches and logs).
  */
 export async function syncNotifications(deps: {
   reminders: Pick<RemindersRepository, 'upcoming' | 'recordHandoffs' | 'clearHandoffs'>;
@@ -34,30 +35,34 @@ export async function syncNotifications(deps: {
   const wantedIds = new Set(wanted.map((w) => w.occurrenceId));
   const current = new Set(await scheduler.scheduledIds());
 
-  const canceled: string[] = [];
-  for (const id of current) {
-    if (wantedIds.has(id)) continue;
+  // Clear handoffs first: a missing handoff is the benign direction if cancel then fails.
+  const unwanted = [...current].filter((id) => !wantedIds.has(id));
+  if (unwanted.length > 0) await reminders.clearHandoffs(unwanted);
+  for (const id of unwanted) {
     try {
       await scheduler.cancel(id);
-      canceled.push(id);
+      result.canceled += 1;
     } catch {
       result.failed += 1;
     }
   }
-  if (canceled.length > 0) await reminders.clearHandoffs(canceled);
-  result.canceled = canceled.length;
 
+  // Every wanted id the phone holds (already or now) gets a handoff; recording is idempotent, so
+  // a handoff lost between `schedule` and `recordHandoffs` is healed on the next sync.
   const handedOff: string[] = [];
   for (const item of wanted) {
-    if (current.has(item.occurrenceId)) continue;
+    if (current.has(item.occurrenceId)) {
+      handedOff.push(item.occurrenceId);
+      continue;
+    }
     try {
       await scheduler.schedule(item.occurrenceId, new Date(item.triggerAt));
       handedOff.push(item.occurrenceId);
+      result.scheduled += 1;
     } catch {
       result.failed += 1;
     }
   }
   if (handedOff.length > 0) await reminders.recordHandoffs(handedOff);
-  result.scheduled = handedOff.length;
   return result;
 }

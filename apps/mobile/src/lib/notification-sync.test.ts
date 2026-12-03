@@ -11,24 +11,35 @@ function setup(initial: string[] = []) {
   const scheduled = new Set<string>();
   const handoffs = new Set<string>();
   const failing = new Set<string>();
+  const cancelFailing = new Set<string>();
+  const calls: string[] = [];
   const scheduler: NotificationScheduler = {
     scheduledIds: async () => [...scheduled],
     schedule: async (id) => {
       if (failing.has(id)) throw new Error('boom');
       scheduled.add(id);
     },
-    cancel: async (id) => void scheduled.delete(id),
+    cancel: async (id) => {
+      calls.push(`cancel:${id}`);
+      if (cancelFailing.has(id)) throw new Error('boom');
+      scheduled.delete(id);
+    },
   };
   const reminders = {
     upcoming: vi.fn(async (_limit: number) => upcoming),
     recordHandoffs: vi.fn(async (ids: string[]) => ids.forEach((i) => handoffs.add(i))),
-    clearHandoffs: vi.fn(async (ids: string[]) => ids.forEach((i) => handoffs.delete(i))),
+    clearHandoffs: vi.fn(async (ids: string[]) => {
+      calls.push(`clear:${ids.join(',')}`);
+      ids.forEach((i) => handoffs.delete(i));
+    }),
   };
   const run = (pushState: PushState) => syncNotifications({ reminders, scheduler, pushState });
   return {
     scheduled,
     handoffs,
     failing,
+    cancelFailing,
+    calls,
     reminders,
     run,
     setUpcoming: (ids: string[]) =>
@@ -89,6 +100,35 @@ describe('syncNotifications', () => {
     t.failing.clear();
     expect((await t.run('on')).scheduled).toBe(1);
     expect([...t.scheduled].sort()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('heals a missing handoff for an already scheduled id', async () => {
+    const t = setup(['a']);
+    t.scheduled.add('a');
+    expect(await t.run('on')).toEqual({ scheduled: 0, canceled: 0, failed: 0 });
+    expect([...t.handoffs]).toEqual(['a']);
+  });
+
+  it('clears the handoff even when cancel throws, and retries the cancel next sync', async () => {
+    const t = setup(['a', 'b']);
+    await t.run('on');
+    t.setUpcoming(['a']);
+    t.cancelFailing.add('b');
+    const r = await t.run('on');
+    expect(r).toEqual({ scheduled: 0, canceled: 0, failed: 1 });
+    expect(t.handoffs.has('b')).toBe(false);
+    t.cancelFailing.clear();
+    expect((await t.run('on')).canceled).toBe(1);
+    expect([...t.scheduled]).toEqual(['a']);
+  });
+
+  it('clears handoffs before cancelling', async () => {
+    const t = setup(['a']);
+    await t.run('on');
+    t.setUpcoming([]);
+    t.calls.length = 0;
+    await t.run('on');
+    expect(t.calls).toEqual(['clear:a', 'cancel:a']);
   });
 
   it('keeps native imports out of the plain logic file', () => {
