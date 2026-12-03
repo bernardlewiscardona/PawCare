@@ -179,3 +179,11 @@ export interface TimeZoneChangePreview {
   moves: ('date-only' | 'medication-following-zone')[];
   stays: ('appointments' | 'medication-fixed-zone')[];
 }
+
+/** RM-02: what one reconcile pass changed. */
+export interface ReconcileResult {
+  added: number;
+  canceled: number;
+  suppressed: number;
+  available: number;
+}

@@ -1,0 +1,302 @@
+import type { DataDeps } from '../deps';
+import { readReminderPreferences } from '../reminder-preferences/preferences-repository';
+import type { SqlConnection } from '../sql';
+import type { ReconcileResult } from '../types';
+import type { DesiredOccurrence, ReminderKind, SourceAdapter } from './source';
+
+const DELAYED_AFTER_MS = 15 * 60 * 1000;
+/** The spec's outage rule: a trigger missed by more than this is suppressed, never shown. */
+const OUTAGE_LIMIT_MS = 24 * 60 * 60 * 1000;
+
+/** An inbox item that became available more than 15 minutes after its trigger. */
+export function isDelayed(triggerAt: string, availableAt: string): boolean {
+  return Date.parse(availableAt) - Date.parse(triggerAt) > DELAYED_AFTER_MS;
+}
+
+interface ScheduleRow {
+  id: string;
+  schedule_version: number;
+  enabled: 0 | 1;
+  suppressed_by_archive: 0 | 1;
+}
+
+interface OccurrenceRow {
+  id: string;
+  schedule_version: number;
+  occurrence_key: string;
+  trigger_at_utc: string;
+  state: 'PENDING' | 'AVAILABLE' | 'CANCELED' | 'SUPPRESSED';
+}
+
+interface Pass {
+  c: SqlConnection;
+  deps: DataDeps;
+  ownerId: string;
+  /** ISO UTC with milliseconds, the same form as every stored trigger, so strings compare. */
+  now: string;
+  result: ReconcileResult;
+}
+
+const sourceKey = (careRecordId: string, occurrenceKey: string) =>
+  `${careRecordId}\n${occurrenceKey}`;
+
+/**
+ * One reconcile pass (design steps 1–5): turns what the sources want into stored occurrences,
+ * retires what they no longer want, and moves passed triggers to the inbox. Idempotent, and
+ * writes no change_log rows: occurrences are derived from sources whose changes are logged.
+ */
+export async function reconcile(
+  c: SqlConnection,
+  deps: DataDeps,
+  ownerId: string,
+  adapters: readonly SourceAdapter[],
+): Promise<ReconcileResult> {
+  const result: ReconcileResult = { added: 0, canceled: 0, suppressed: 0, available: 0 };
+  const owner = await c.get<{ time_zone: string; profile_completed_at: string | null }>(
+    'SELECT time_zone, profile_completed_at FROM owners WHERE id = ?',
+    [ownerId],
+  );
+  // 1. Before profile setup the zone is a placeholder: nothing can be timed yet.
+  if (!owner || owner.profile_completed_at === null) return result;
+
+  const now = deps.now();
+  const pass: Pass = { c, deps, ownerId, now: now.toISOString(), result };
+  const ctx = {
+    ownerId,
+    zone: owner.time_zone,
+    prefs: await readReminderPreferences(c, ownerId),
+    now,
+  };
+
+  // 2. Everything the sources want, grouped by the care record that owns the schedule.
+  const bySource = new Map<string, DesiredOccurrence[]>();
+  for (const adapter of adapters) {
+    for (const desired of await adapter.desired(c, ctx)) {
+      const group = bySource.get(desired.careRecordId) ?? [];
+      group.push(desired);
+      bySource.set(desired.careRecordId, group);
+    }
+  }
+
+  // 3. Schedule each source; remember the keys a live schedule still wants.
+  const wanted = new Set<string>();
+  for (const [careRecordId, items] of bySource) {
+    if (!(await scheduleSource(pass, careRecordId, items))) continue;
+    for (const item of items) wanted.add(sourceKey(careRecordId, item.occurrenceKey));
+  }
+
+  // 4. and 5.
+  await retireObsolete(pass, wanted, [...new Set(adapters.map((a) => a.kind))]);
+  await deliverDue(pass);
+  // A handoff only matters while its occurrence is pending.
+  await c.run(
+    `DELETE FROM notification_handoffs
+      WHERE owner_id = ?
+        AND occurrence_id IN
+          (SELECT id FROM reminder_occurrences WHERE owner_id = ? AND state <> 'PENDING')`,
+    [ownerId, ownerId],
+  );
+  return result;
+}
+
+/**
+ * Step 3 for one source. Returns false when the schedule takes no new occurrences (archived pet
+ * or disabled), so its keys count as unwanted.
+ */
+async function scheduleSource(
+  p: Pass,
+  careRecordId: string,
+  items: DesiredOccurrence[],
+): Promise<boolean> {
+  const schedule = await p.c.get<ScheduleRow>(
+    `SELECT id, schedule_version, enabled, suppressed_by_archive
+       FROM reminder_schedules WHERE owner_id = ? AND care_record_id = ?`,
+    [p.ownerId, careRecordId],
+  );
+  // PF-04: a restored pet's reminders stay off until the owner recreates them.
+  if (schedule && (schedule.enabled === 0 || schedule.suppressed_by_archive === 1)) return false;
+
+  const rows = schedule
+    ? await p.c.all<OccurrenceRow>(
+        `SELECT id, schedule_version, occurrence_key, trigger_at_utc, state
+           FROM reminder_occurrences WHERE owner_id = ? AND schedule_id = ?`,
+        [p.ownerId, schedule.id],
+      )
+    : [];
+  // Shown (AVAILABLE) or given up on (SUPPRESSED) in any version: never remind again.
+  const done = new Set(
+    rows
+      .filter((r) => r.state === 'AVAILABLE' || r.state === 'SUPPRESSED')
+      .map((r) => r.occurrence_key),
+  );
+  const current = new Map(
+    rows
+      .filter((r) => r.schedule_version === schedule?.schedule_version)
+      .map((r) => [r.occurrence_key, r]),
+  );
+
+  let timingChanged = false;
+  // What the schedule's pending version should hold; `kept` rows are already stored.
+  const plan: { key: string; trigger: string; kept: boolean }[] = [];
+  for (const item of items) {
+    if (done.has(item.occurrenceKey)) continue;
+    const trigger = item.plannedTrigger > p.now ? item.plannedTrigger : item.lateTrigger;
+    const row = current.get(item.occurrenceKey);
+    if (row?.state === 'PENDING') {
+      // Its trigger has passed (the OS may have shown it): step 5 delivers it; never move it.
+      if (row.trigger_at_utc <= p.now) continue;
+      // On time, or a late adjustment still ahead.
+      if (row.trigger_at_utc === item.plannedTrigger || item.plannedTrigger <= p.now) {
+        plan.push({ key: item.occurrenceKey, trigger: row.trigger_at_utc, kept: true });
+        continue;
+      }
+      timingChanged = true;
+      if (trigger !== null) plan.push({ key: item.occurrenceKey, trigger, kept: false });
+    } else if (trigger !== null) {
+      // Canceled in this version and wanted again: the unique key needs a new version.
+      if (row) timingChanged = true;
+      plan.push({ key: item.occurrenceKey, trigger, kept: false });
+    }
+  }
+
+  if (!schedule) {
+    if (plan.length === 0) return true;
+    const id = p.deps.newId();
+    await p.c.run(
+      `INSERT INTO reminder_schedules
+         (id, owner_id, care_record_id, care_record_kind, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, p.ownerId, careRecordId, items[0]!.kind, p.now, p.now],
+    );
+    for (const entry of plan) await insertOccurrence(p, id, 1, entry.key, entry.trigger);
+    return true;
+  }
+
+  if (!timingChanged) {
+    for (const entry of plan) {
+      if (!entry.kept) {
+        await insertOccurrence(p, schedule.id, schedule.schedule_version, entry.key, entry.trigger);
+      }
+    }
+    return true;
+  }
+
+  // A timing change moves the whole schedule: one pending version per schedule at a time.
+  const version = schedule.schedule_version + 1;
+  await p.c.run(
+    `UPDATE reminder_schedules
+        SET schedule_version = ?, version = version + 1, updated_at = ?
+      WHERE owner_id = ? AND id = ?`,
+    [version, p.now, p.ownerId, schedule.id],
+  );
+  // Passed triggers stay pending for step 5, which delivers them in this same pass.
+  const { changes } = await p.c.run(
+    `UPDATE reminder_occurrences SET state = 'CANCELED', updated_at = ?
+      WHERE owner_id = ? AND schedule_id = ? AND schedule_version < ?
+        AND state = 'PENDING' AND trigger_at_utc > ?`,
+    [p.now, p.ownerId, schedule.id, version, p.now],
+  );
+  p.result.canceled += changes;
+  for (const entry of plan)
+    await insertOccurrence(p, schedule.id, version, entry.key, entry.trigger);
+  return true;
+}
+
+async function insertOccurrence(
+  p: Pass,
+  scheduleId: string,
+  scheduleVersion: number,
+  key: string,
+  trigger: string,
+): Promise<void> {
+  await p.c.run(
+    `INSERT INTO reminder_occurrences
+       (id, owner_id, schedule_id, schedule_version, occurrence_key, trigger_at_utc, state,
+        created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`,
+    [p.deps.newId(), p.ownerId, scheduleId, scheduleVersion, key, trigger, p.now, p.now],
+  );
+  p.result.added += 1;
+}
+
+/**
+ * Step 4: pending occurrences their source no longer wants. Only schedules of the kinds this
+ * pass's adapters cover, so a source without an adapter is never retired by mistake.
+ */
+async function retireObsolete(
+  p: Pass,
+  wanted: ReadonlySet<string>,
+  kinds: readonly ReminderKind[],
+): Promise<void> {
+  if (kinds.length === 0) return;
+  const rows = await p.c.all<{
+    id: string;
+    occurrence_key: string;
+    schedule_id: string;
+    care_record_id: string;
+    archived_at: string | null;
+  }>(
+    `SELECT o.id, o.occurrence_key, s.id AS schedule_id, s.care_record_id, pet.archived_at
+       FROM reminder_occurrences o
+       JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
+       JOIN care_records r ON r.owner_id = s.owner_id AND r.id = s.care_record_id
+       JOIN pets pet ON pet.owner_id = r.owner_id AND pet.id = r.pet_id
+      WHERE o.owner_id = ? AND o.state = 'PENDING'
+        AND s.care_record_kind IN (${kinds.map(() => '?').join(', ')})`,
+    [p.ownerId, ...kinds],
+  );
+  for (const row of rows) {
+    if (wanted.has(sourceKey(row.care_record_id, row.occurrence_key))) continue;
+    if (row.archived_at === null) {
+      await setState(p, row.id, 'CANCELED');
+      p.result.canceled += 1;
+      continue;
+    }
+    await setState(p, row.id, 'SUPPRESSED');
+    p.result.suppressed += 1;
+    await p.c.run(
+      `UPDATE reminder_schedules
+          SET suppressed_by_archive = 1, version = version + 1, updated_at = ?
+        WHERE owner_id = ? AND id = ? AND suppressed_by_archive = 0`,
+      [p.now, p.ownerId, row.schedule_id],
+    );
+  }
+}
+
+/** Step 5: passed triggers reach the inbox, unless they were missed by more than 24 hours. */
+async function deliverDue(p: Pass): Promise<void> {
+  const rows = await p.c.all<{ id: string; trigger_at_utc: string; handed: string | null }>(
+    `SELECT o.id, o.trigger_at_utc, h.occurrence_id AS handed
+       FROM reminder_occurrences o
+       LEFT JOIN notification_handoffs h ON h.owner_id = o.owner_id AND h.occurrence_id = o.id
+      WHERE o.owner_id = ? AND o.state = 'PENDING' AND o.trigger_at_utc <= ?`,
+    [p.ownerId, p.now],
+  );
+  const nowMs = Date.parse(p.now);
+  for (const row of rows) {
+    if (row.handed !== null) {
+      // The OS showed it on time.
+      await setState(p, row.id, 'AVAILABLE', row.trigger_at_utc);
+      p.result.available += 1;
+    } else if (nowMs - Date.parse(row.trigger_at_utc) <= OUTAGE_LIMIT_MS) {
+      await setState(p, row.id, 'AVAILABLE', p.now);
+      p.result.available += 1;
+    } else {
+      await setState(p, row.id, 'SUPPRESSED');
+      p.result.suppressed += 1;
+    }
+  }
+}
+
+async function setState(
+  p: Pass,
+  id: string,
+  state: 'AVAILABLE' | 'CANCELED' | 'SUPPRESSED',
+  availableAt: string | null = null,
+): Promise<void> {
+  await p.c.run(
+    `UPDATE reminder_occurrences SET state = ?, available_at = ?, updated_at = ?
+      WHERE owner_id = ? AND id = ? AND state = 'PENDING'`,
+    [state, availableAt, p.now, p.ownerId, id],
+  );
+}

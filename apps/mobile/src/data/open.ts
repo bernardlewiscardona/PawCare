@@ -10,6 +10,10 @@ import {
   createReminderPreferencesRepository,
   type ReminderPreferencesRepository,
 } from './reminder-preferences/preferences-repository';
+import {
+  createRemindersRepository,
+  type RemindersRepository,
+} from './reminders/reminders-repository';
 import type { SqlConnection } from './sql';
 
 export const DB_NAME = 'pawcare.db';
@@ -44,6 +48,7 @@ export interface PawCareData {
   medical: MedicalRepository;
   vaccines: VaccineRepository;
   reminderPreferences: ReminderPreferencesRepository;
+  reminders: RemindersRepository;
   subscribe: Database['subscribe'];
   close(): Promise<void>;
 }
@@ -190,6 +195,7 @@ export async function openPawCareData(env: OpenEnv): Promise<OpenResult> {
         medical: createMedicalRepository(db, deps, ownerId),
         vaccines: createVaccineRepository(db, deps, ownerId),
         reminderPreferences: createReminderPreferencesRepository(db, deps, ownerId),
+        reminders: createRemindersRepository(db, deps, ownerId),
         subscribe: db.subscribe,
         // Queued, so work already started finishes before the connection closes.
         close: () => db.read(() => open.close()),
