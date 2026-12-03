@@ -10,6 +10,7 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AnimatedSplash } from '@/components/animated-splash';
 import { DataGate } from '@/components/data-gate';
+import { ReminderRunner } from '@/components/reminder-runner';
 import { ToastProvider } from '@/components/ui/feedback';
 import { screenTransition, useReducedMotion } from '@/lib/motion';
 import { DataProvider, useDataState } from '@/data';
@@ -45,6 +46,7 @@ function AppShell() {
         {/* Screens cross-fade over this, never over the (theme-dependent) window background. */}
         <View style={styles.backdrop}>
           <DataGate>
+            <ReminderRunner />
             <Stack
               // A double tap pushes the same screen twice; the second push is ignored.
               UNSTABLE_router={ignoreRepeatedPush}
