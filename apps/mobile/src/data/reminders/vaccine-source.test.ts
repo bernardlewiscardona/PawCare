@@ -65,6 +65,30 @@ describe('vaccineSource', () => {
     expect((await desired())[0]!.lateTrigger).toBe('2026-12-03T02:00:00.000Z');
   });
 
+  it("uses today's delivery time, not now, when due today and it is still ahead", async () => {
+    const { vaccine, desired } = await setup();
+    await vaccine('2026-12-03');
+    expect((await desired())[0]!.lateTrigger).toBe('2026-12-03T01:00:00.000Z');
+  });
+
+  it("judges 'after the due date' in the owner zone, not UTC", async () => {
+    // Los Angeles is UTC-8: 20:00 on 12-03 is 04:00Z on 12-04, a UTC date after the due date,
+    // but still the due date locally, so the late reminder is that delivery, not now.
+    const now = new Date('2026-12-03T10:00:00Z');
+    const { vaccine, reminderPreferences, db, ownerId } = await setup(now);
+    await vaccine('2026-12-03');
+    await reminderPreferences.update({
+      version: 1,
+      vaccineLeadDays: 7,
+      dateOnlyDeliveryTime: '20:00',
+    });
+    const prefs = await reminderPreferences.get();
+    const [d] = await db.read((c) =>
+      vaccineSource.desired(c, { ownerId, zone: 'America/Los_Angeles', prefs, now }),
+    );
+    expect(d!.lateTrigger).toBe('2026-12-04T04:00:00.000Z');
+  });
+
   it('skips the late reminder for an overdue date', async () => {
     const { vaccine, desired } = await setup();
     await vaccine('2026-12-02');

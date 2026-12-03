@@ -22,10 +22,13 @@ export interface SyncResult {
 /**
  * Makes the scheduled set equal the next `SYNC_WINDOW` pending reminders when push is `on`, and
  * empty otherwise. One failing item never stops the rest; the next sync retries it. Rejects if
- * `scheduledIds`, `upcoming`, `clearHandoffs` or `recordHandoffs` throw (the runner catches and logs).
+ * `scheduledIds`, `upcoming`, `dueOrDelivered`, `clearHandoffs` or `recordHandoffs` throw (the runner catches and logs).
  */
 export async function syncNotifications(deps: {
-  reminders: Pick<RemindersRepository, 'upcoming' | 'recordHandoffs' | 'clearHandoffs'>;
+  reminders: Pick<
+    RemindersRepository,
+    'upcoming' | 'recordHandoffs' | 'clearHandoffs' | 'dueOrDelivered'
+  >;
   scheduler: NotificationScheduler;
   pushState: PushState;
 }): Promise<SyncResult> {
@@ -36,7 +39,13 @@ export async function syncNotifications(deps: {
   const current = new Set(await scheduler.scheduledIds());
 
   // Clear handoffs first: a missing handoff is the benign direction if cancel then fails.
-  const unwanted = [...current].filter((id) => !wantedIds.has(id));
+  const notWanted = [...current].filter((id) => !wantedIds.has(id));
+  // With alerts on, a due or delivered notification is the OS's to fire (Android may do so
+  // minutes late) and remove; cancelling it would swallow the alert. Reconcile already resolved it.
+  const keep = new Set(
+    pushState === 'on' && notWanted.length > 0 ? await reminders.dueOrDelivered(notWanted) : [],
+  );
+  const unwanted = notWanted.filter((id) => !keep.has(id));
   if (unwanted.length > 0) await reminders.clearHandoffs(unwanted);
   for (const id of unwanted) {
     try {

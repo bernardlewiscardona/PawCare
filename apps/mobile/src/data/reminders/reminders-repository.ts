@@ -11,6 +11,8 @@ export interface RemindersRepository {
   upcoming(limit: number): Promise<{ occurrenceId: string; triggerAt: string }[]>;
   /** Remember which pending occurrences the OS has been given. Phone-only, no change_log. */
   recordHandoffs(occurrenceIds: readonly string[]): Promise<void>;
+  /** Of these ids, this owner's occurrences that are AVAILABLE, or PENDING with a trigger that has passed. */
+  dueOrDelivered(occurrenceIds: readonly string[]): Promise<string[]>;
   clearHandoffs(occurrenceIds: readonly string[]): Promise<void>;
   /** Re-check a reminder's source on open. Never says why it is unavailable. */
   checkSource(occurrenceId: string): Promise<SourceCheck>;
@@ -53,15 +55,40 @@ export function createRemindersRepository(
     recordHandoffs: async (ids) => {
       if (ids.length === 0) return;
       const at = deps.now().toISOString();
-      await db.write(['reminder_occurrences', 'notification_handoffs'], (c) =>
+      // Skip ids that already have a handoff: no write means watchers are not notified every sync.
+      const fresh = await db.read((c) =>
+        c.all<{ id: string }>(
+          `SELECT o.id AS id FROM reminder_occurrences o
+            WHERE o.owner_id = ? AND o.state = 'PENDING' AND o.id IN (${marks(ids.length)})
+              AND NOT EXISTS (SELECT 1 FROM notification_handoffs h
+                               WHERE h.owner_id = o.owner_id AND h.occurrence_id = o.id)`,
+          [ownerId, ...ids],
+        ),
+      );
+      if (fresh.length === 0) return;
+      await db.write(['notification_handoffs'], (c) =>
         c.run(
           `INSERT INTO notification_handoffs (occurrence_id, owner_id, handed_at)
            SELECT o.id, o.owner_id, ? FROM reminder_occurrences o
-            WHERE o.owner_id = ? AND o.state = 'PENDING' AND o.id IN (${marks(ids.length)})
-           ON CONFLICT (occurrence_id) DO UPDATE SET handed_at = excluded.handed_at`,
-          [at, ownerId, ...ids],
+            WHERE o.owner_id = ? AND o.state = 'PENDING' AND o.id IN (${marks(fresh.length)})
+           ON CONFLICT (occurrence_id) DO NOTHING`,
+          [at, ownerId, ...fresh.map((r) => r.id)],
         ),
       );
+    },
+
+    dueOrDelivered: async (ids) => {
+      if (ids.length === 0) return [];
+      const now = deps.now().toISOString();
+      const rows = await db.read((c) =>
+        c.all<{ id: string }>(
+          `SELECT o.id AS id FROM reminder_occurrences o
+            WHERE o.owner_id = ? AND o.id IN (${marks(ids.length)})
+              AND (o.state = 'AVAILABLE' OR (o.state = 'PENDING' AND o.trigger_at_utc <= ?))`,
+          [ownerId, ...ids, now],
+        ),
+      );
+      return rows.map((r) => r.id);
     },
 
     clearHandoffs: async (ids) => {
