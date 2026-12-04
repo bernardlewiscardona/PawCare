@@ -1,7 +1,7 @@
 import type { SqlConnection } from '../sql';
 import type { ReminderPreferences } from '../types';
 
-export type ReminderKind = 'VACCINE';
+export type ReminderKind = 'VACCINE' | 'PRESCRIPTION';
 
 export interface SourceContext {
   ownerId: string;
@@ -20,6 +20,13 @@ export interface DesiredOccurrence {
   plannedTrigger: string;
   /** Used when `plannedTrigger` is not after now; null means skip (overdue). */
   lateTrigger: string | null;
+  /** The dose this reminder is about (prescriptions only); stored as `dose_occurrence_id`. */
+  doseOccurrenceId?: string;
+  /**
+   * ISO UTC after which a passed trigger is never shown, handed to the OS or not (a dose's next
+   * dose; RM-02: "never send a dose reminder after the next dose is due"). None: no limit.
+   */
+  expiresAt?: string | null;
 }
 
 export interface SourceAdapter {

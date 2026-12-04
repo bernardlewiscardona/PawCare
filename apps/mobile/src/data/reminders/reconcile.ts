@@ -35,6 +35,8 @@ interface Pass {
   /** ISO UTC with milliseconds, the same form as every stored trigger, so strings compare. */
   now: string;
   result: ReconcileResult;
+  /** `sourceKey` → `expiresAt`, from this pass's desired set. */
+  expiries: Map<string, string>;
 }
 
 const sourceKey = (careRecordId: string, occurrenceKey: string) =>
@@ -60,7 +62,7 @@ export async function reconcile(
   if (!owner || owner.profile_completed_at === null) return result;
 
   const now = deps.now();
-  const pass: Pass = { c, deps, ownerId, now: now.toISOString(), result };
+  const pass: Pass = { c, deps, ownerId, now: now.toISOString(), result, expiries: new Map() };
   const ctx = {
     ownerId,
     zone: owner.time_zone,
@@ -75,6 +77,12 @@ export async function reconcile(
       const group = bySource.get(desired.careRecordId) ?? [];
       group.push(desired);
       bySource.set(desired.careRecordId, group);
+      if (desired.expiresAt) {
+        pass.expiries.set(
+          sourceKey(desired.careRecordId, desired.occurrenceKey),
+          desired.expiresAt,
+        );
+      }
     }
   }
 
@@ -137,7 +145,7 @@ async function scheduleSource(
 
   let timingChanged = false;
   // What the schedule's pending version should hold; `kept` rows are already stored.
-  const plan: { key: string; trigger: string; kept: boolean }[] = [];
+  const plan: { key: string; trigger: string; kept: boolean; dose?: string }[] = [];
   for (const item of items) {
     if (done.has(item.occurrenceKey)) continue;
     const trigger = item.plannedTrigger > p.now ? item.plannedTrigger : item.lateTrigger;
@@ -156,11 +164,13 @@ async function scheduleSource(
         continue;
       }
       timingChanged = true;
-      if (trigger !== null) plan.push({ key: item.occurrenceKey, trigger, kept: false });
+      if (trigger !== null) {
+        plan.push({ key: item.occurrenceKey, trigger, kept: false, dose: item.doseOccurrenceId });
+      }
     } else if (trigger !== null) {
       // Canceled in this version and wanted again: the unique key needs a new version.
       if (row) timingChanged = true;
-      plan.push({ key: item.occurrenceKey, trigger, kept: false });
+      plan.push({ key: item.occurrenceKey, trigger, kept: false, dose: item.doseOccurrenceId });
     }
   }
 
@@ -173,14 +183,14 @@ async function scheduleSource(
        VALUES (?, ?, ?, ?, ?, ?)`,
       [id, p.ownerId, careRecordId, items[0]!.kind, p.now, p.now],
     );
-    for (const entry of plan) await insertOccurrence(p, id, 1, entry.key, entry.trigger);
+    for (const entry of plan) await insertOccurrence(p, id, 1, entry);
     return true;
   }
 
   if (!timingChanged) {
     for (const entry of plan) {
       if (!entry.kept) {
-        await insertOccurrence(p, schedule.id, schedule.schedule_version, entry.key, entry.trigger);
+        await insertOccurrence(p, schedule.id, schedule.schedule_version, entry);
       }
     }
     return true;
@@ -202,8 +212,7 @@ async function scheduleSource(
     [p.now, p.ownerId, schedule.id, version, p.now],
   );
   p.result.canceled += changes;
-  for (const entry of plan)
-    await insertOccurrence(p, schedule.id, version, entry.key, entry.trigger);
+  for (const entry of plan) await insertOccurrence(p, schedule.id, version, entry);
   return true;
 }
 
@@ -211,15 +220,24 @@ async function insertOccurrence(
   p: Pass,
   scheduleId: string,
   scheduleVersion: number,
-  key: string,
-  trigger: string,
+  entry: { key: string; trigger: string; dose?: string },
 ): Promise<void> {
   await p.c.run(
     `INSERT INTO reminder_occurrences
-       (id, owner_id, schedule_id, schedule_version, occurrence_key, trigger_at_utc, state,
-        created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`,
-    [p.deps.newId(), p.ownerId, scheduleId, scheduleVersion, key, trigger, p.now, p.now],
+       (id, owner_id, schedule_id, schedule_version, occurrence_key, dose_occurrence_id,
+        trigger_at_utc, state, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`,
+    [
+      p.deps.newId(),
+      p.ownerId,
+      scheduleId,
+      scheduleVersion,
+      entry.key,
+      entry.dose ?? null,
+      entry.trigger,
+      p.now,
+      p.now,
+    ],
   );
   p.result.added += 1;
 }
@@ -268,18 +286,36 @@ async function retireObsolete(
   }
 }
 
-/** Step 5: passed triggers reach the inbox, unless they were missed by more than 24 hours. */
+/**
+ * Step 5: passed triggers reach the inbox, in this order: expired (a dose whose next dose is due)
+ * → suppressed, even if the OS was handed it (Expo drops triggers that passed while the phone was
+ * off); handed to the OS → on time; missed by more than 24 hours → suppressed; else now (delayed).
+ */
 async function deliverDue(p: Pass): Promise<void> {
-  const rows = await p.c.all<{ id: string; trigger_at_utc: string; handed: string | null }>(
-    `SELECT o.id, o.trigger_at_utc, h.occurrence_id AS handed
+  const rows = await p.c.all<{
+    id: string;
+    trigger_at_utc: string;
+    handed: string | null;
+    care_record_id: string | null;
+    occurrence_key: string;
+  }>(
+    `SELECT o.id, o.trigger_at_utc, h.occurrence_id AS handed, s.care_record_id, o.occurrence_key
        FROM reminder_occurrences o
+       JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
        LEFT JOIN notification_handoffs h ON h.owner_id = o.owner_id AND h.occurrence_id = o.id
       WHERE o.owner_id = ? AND o.state = 'PENDING' AND o.trigger_at_utc <= ?`,
     [p.ownerId, p.now],
   );
   const nowMs = Date.parse(p.now);
   for (const row of rows) {
-    if (row.handed !== null) {
+    const expiresAt =
+      row.care_record_id === null
+        ? undefined
+        : p.expiries.get(sourceKey(row.care_record_id, row.occurrence_key));
+    if (expiresAt !== undefined && expiresAt <= p.now) {
+      await setState(p, row.id, 'SUPPRESSED');
+      p.result.suppressed += 1;
+    } else if (row.handed !== null) {
       // The OS showed it on time.
       await setState(p, row.id, 'AVAILABLE', row.trigger_at_utc);
       p.result.available += 1;
