@@ -275,6 +275,16 @@ describe('reminder runner: exact alarms', () => {
     expect(resched(s.calls)).toEqual(['cancel:o1', 'schedule:o1']);
   });
 
+  it('re-schedules on the first run even without exact alarms (a revoke restarts the app)', async () => {
+    const s = setup({ pushOn: true, scheduled: ['o1'] });
+    const runner = createReminderRunner(s.deps);
+    runner.start();
+    await flush();
+    expect(resched(s.calls)).toEqual(['cancel:o1', 'schedule:o1']);
+    await runner.run();
+    expect(resched(s.calls)).toEqual(['cancel:o1', 'schedule:o1']);
+  });
+
   it('re-schedules when the permission changes to allowed', async () => {
     let granted = false;
     const s = setup({
@@ -285,10 +295,12 @@ describe('reminder runner: exact alarms', () => {
     const runner = createReminderRunner(s.deps);
     runner.start();
     await flush();
-    expect(resched(s.calls)).toEqual([]);
+    expect(resched(s.calls)).toHaveLength(2);
+    await runner.run();
+    expect(resched(s.calls)).toHaveLength(2);
     granted = true;
     await runner.run();
-    expect(resched(s.calls)).toEqual(['cancel:o1', 'schedule:o1']);
+    expect(resched(s.calls)).toHaveLength(4);
   });
 
   it('treats an unreadable permission as not allowed and still syncs', async () => {
@@ -299,10 +311,12 @@ describe('reminder runner: exact alarms', () => {
         throw new Error('native');
       },
     });
-    createReminderRunner(s.deps).start();
+    const runner = createReminderRunner(s.deps);
+    runner.start();
     await flush();
-    expect(resched(s.calls)).toEqual([]);
-    expect(s.calls).toContain('sync');
+    await runner.run();
+    expect(resched(s.calls)).toEqual(['cancel:o1', 'schedule:o1']);
+    expect(s.calls.filter((c) => c === 'sync')).toHaveLength(2);
     expect(s.deps.log).not.toHaveBeenCalled();
   });
 });

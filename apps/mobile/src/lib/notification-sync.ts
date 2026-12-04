@@ -63,6 +63,12 @@ export async function syncNotifications(deps: {
 
   // Every wanted id the phone holds (already or now) gets a handoff; recording is idempotent, so
   // a handoff lost between `schedule` and `recordHandoffs` is healed on the next sync.
+  // Re-scheduling: clear these handoffs first (the benign direction), so one that then fails to
+  // schedule isn't later taken as shown on time; the successful ones are recorded again below.
+  if (rescheduleAll) {
+    const again = wanted.map((w) => w.occurrenceId).filter((id) => current.has(id));
+    if (again.length > 0) await reminders.clearHandoffs(again);
+  }
   const handedOff: string[] = [];
   for (const item of wanted) {
     if (current.has(item.occurrenceId) && !rescheduleAll) {

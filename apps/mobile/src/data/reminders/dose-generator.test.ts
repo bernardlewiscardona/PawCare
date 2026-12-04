@@ -108,6 +108,20 @@ describe('dose generation: the window', () => {
     expect(after[31]!.scheduled_at_utc).toBe('2026-12-19T00:00:00.000Z');
   });
 
+  it('after 20 days with the app closed, adds only future doses', async () => {
+    const { rx, pass, doses } = await setup();
+    await rx();
+    await pass(START.toISOString());
+    const before = await doses();
+    const now = '2026-12-23T02:00:00.000Z';
+    await pass(now);
+    const after = await doses();
+    expect(after.slice(0, 28)).toEqual(before);
+    const added = after.slice(28);
+    expect(added[0]!.scheduled_at_utc).toBe('2026-12-23T12:00:00.000Z');
+    expect(added.every((d) => d.scheduled_at_utc > now)).toBe(true);
+  });
+
   it('creates nothing for As needed or Manual', async () => {
     const { rx, pass, doses } = await setup();
     await rx({ scheduleMode: 'AS_NEEDED', dailyTimes: undefined });

@@ -21,7 +21,7 @@ export const WATCHED_TABLES: readonly TableName[] = [
 export interface RunnerDeps {
   data: Pick<PawCareData, 'reminders' | 'reminderPreferences' | 'owner' | 'subscribe'>;
   permissions: NotificationPermissions;
-  /** RM-02-RX: Android's exact-alarm permission; once allowed, every alarm is set again. */
+  /** RM-02-RX: Android's exact-alarm permission; when it changes, every alarm is set again. */
   exactAlarms: Pick<ExactAlarmPermission, 'read'>;
   scheduler: NotificationScheduler;
   appState: {
@@ -45,7 +45,7 @@ export function createReminderRunner(deps: RunnerDeps): {
   let queued = false;
   let stopped = false;
   let timer: { handle: unknown } | null = null;
-  /** The exact-alarm permission at the last successful sync; null before the first one. */
+  /** The exact-alarm permission at the last successful sync; null until the first after start. */
   let lastExact: boolean | null = null;
 
   const disarm = () => {
@@ -88,7 +88,7 @@ export function createReminderRunner(deps: RunnerDeps): {
     try {
       exact = (await deps.exactAlarms.read()).granted;
     } catch {
-      // Unreadable: treat as not allowed; alarms are set again once it reads as allowed.
+      // Unreadable: treat as not allowed; alarms are set again when it reads differently.
     }
     try {
       const state = pushState(await data.reminderPreferences.get(), await permissions.read());
@@ -96,7 +96,10 @@ export function createReminderRunner(deps: RunnerDeps): {
         reminders: data.reminders,
         scheduler,
         pushState: state,
-        rescheduleAll: exact && lastExact !== true,
+        // The first sync after start, and any change of the exact-alarm permission, sets every
+        // alarm again: alarms set before it was allowed stay inexact, and revoking it cancels
+        // every exact alarm and restarts the app while Expo still lists them as scheduled.
+        rescheduleAll: lastExact !== exact,
       });
       lastExact = exact;
     } catch (error) {

@@ -36,6 +36,24 @@ function desiredInstants(rx: EligiblePrescription, now: string, until: Date): st
 }
 
 /**
+ * The schedule's next dose instant after `instant`, whether or not its row exists yet (doses are
+ * only created ahead of now). Null when the course ends first. Used as a dose reminder's expiry.
+ */
+export function nextScheduledAfter(rx: EligiblePrescription, instant: string): string | null {
+  const first = localDate(rx.timeZone, new Date(instant));
+  let best: string | null = null;
+  // A daily schedule's next dose falls on the same or the next local date (or never).
+  for (const date of [first, addDays(first, 1)]) {
+    if (date < rx.startsOn || (rx.endsOn !== null && date > rx.endsOn)) continue;
+    for (const time of rx.dailyTimes) {
+      const next = resolveLocalTime(date, time, rx.timeZone).instant;
+      if (next > instant && (best === null || next < best)) best = next;
+    }
+  }
+  return best;
+}
+
+/**
  * Step 0 of the reminder pass (RM-02-RX design): keeps each prescription's future doses equal to
  * its schedule. Past doses are never created, changed or invalidated, so a back-dated start, a
  * zone change, a restored pet or an edit never invents doses that "already happened". Future

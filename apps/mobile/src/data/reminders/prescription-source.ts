@@ -1,3 +1,5 @@
+import { readEligiblePrescriptions } from '../prescriptions/eligibility';
+import { nextScheduledAfter } from './dose-generator';
 import type { DesiredOccurrence, SourceAdapter } from './source';
 
 /**
@@ -17,7 +19,8 @@ interface DoseRow {
  * RM-02-RX: one reminder per valid dose of an eligible prescription (fixed daily, ACTIVE record,
  * pet not archived), at the dose's instant. A dose whose time passed before its reminder existed
  * gets none (`lateTrigger: null`, the spec's "skip past triggers"). `expiresAt` is the next dose
- * of the same prescription: no dose reminder is shown after it is due.
+ * of the same prescription: no dose reminder is shown after it is due. The schedule is checked too,
+ * since after the app was closed past the 14-day window the next stored dose may be days later.
  */
 export const prescriptionSource: SourceAdapter = {
   kind: 'PRESCRIPTION',
@@ -36,8 +39,17 @@ export const prescriptionSource: SourceAdapter = {
         ORDER BY d.prescription_id, d.scheduled_at_utc`,
       [ownerId, since],
     );
+    const schedules = new Map((await readEligiblePrescriptions(c, ownerId)).map((p) => [p.id, p]));
     return rows.map((row, i): DesiredOccurrence => {
       const next = rows[i + 1];
+      const rx = schedules.get(row.prescription_id);
+      // The earlier of the next stored dose and the schedule's next dose: after a gap (the app
+      // closed past the window) the next stored dose can be days later than the real next dose.
+      const candidates = [
+        next?.prescription_id === row.prescription_id ? next.scheduled_at_utc : null,
+        rx ? nextScheduledAfter(rx, row.scheduled_at_utc) : null,
+      ].filter((t): t is string => t !== null);
+      const expiresAt = candidates.length > 0 ? candidates.sort()[0]! : null;
       return {
         careRecordId: row.prescription_id,
         kind: 'PRESCRIPTION',
@@ -45,7 +57,7 @@ export const prescriptionSource: SourceAdapter = {
         plannedTrigger: row.scheduled_at_utc,
         lateTrigger: null,
         doseOccurrenceId: row.id,
-        expiresAt: next?.prescription_id === row.prescription_id ? next.scheduled_at_utc : null,
+        expiresAt,
       };
     });
   },

@@ -263,4 +263,19 @@ describe('syncNotifications: rescheduleAll', () => {
     await syncNotifications({ ...f, pushState: 'off', rescheduleAll: true });
     expect(f.calls).toEqual(['cancel:a', 'cancel:b', 'cancel:c']);
   });
+
+  it('clears the handoffs before re-scheduling, so a failed schedule leaves none', async () => {
+    const f = fake(['a', 'b', 'c']);
+    const order: string[] = [];
+    f.reminders.clearHandoffs.mockImplementation(async (ids) => {
+      order.push(`clear:${ids.join(',')}`);
+    });
+    f.scheduler.schedule = async (id) => {
+      order.push(`schedule:${id}`);
+      if (id === 'b') throw new Error('boom');
+    };
+    await syncNotifications({ ...f, pushState: 'on', rescheduleAll: true });
+    expect(order[0]).toBe('clear:a,b,c');
+    expect(f.reminders.recordHandoffs).toHaveBeenCalledWith(['a', 'c']);
+  });
 });
