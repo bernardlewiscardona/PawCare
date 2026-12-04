@@ -35,17 +35,25 @@ export {
   checkVaccineLead,
 } from './reminder-rules.js';
 export {
+  DOSE_LOG_STATUSES,
   MAX_DAILY_TIMES,
   SCHEDULE_MODES,
   checkDailyTimes,
   checkEndDate,
   checkStartDate,
+  checkStopTime,
   normalizeDoseInstructions,
+  normalizeDoseNote,
   normalizeMedicationName,
   normalizePrescriberName,
   prescriptionLifecycle,
 } from './prescription-rules.js';
-export type { PrescriptionLifecycle, ScheduleMode } from './prescription-rules.js';
+export type {
+  DoseLogStatus,
+  PrescriptionLifecycle,
+  ScheduleMode,
+  StopTimeInput,
+} from './prescription-rules.js';
 export { createUuidV7 } from './uuidv7.js';
 export {
   addDays,

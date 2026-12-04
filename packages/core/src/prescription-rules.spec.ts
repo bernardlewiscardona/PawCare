@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_DAILY_TIMES,
+  DOSE_LOG_STATUSES,
   SCHEDULE_MODES,
   checkDailyTimes,
   checkEndDate,
   checkStartDate,
+  checkStopTime,
   normalizeDoseInstructions,
+  normalizeDoseNote,
   normalizeMedicationName,
   normalizePrescriberName,
   prescriptionLifecycle,
@@ -129,4 +132,110 @@ describe('prescriptionLifecycle', () => {
     expect(prescriptionLifecycle({ startsOn: '2026-12-01', endsOn: '2026-12-04' }, today)).toBe(
       'ENDED',
     ));
+});
+
+describe('prescriptionLifecycle with stoppedAt (VC-03)', () => {
+  const stoppedAt = '2026-12-04T01:00:00.000Z';
+  it('is STOPPED whatever the dates say', () => {
+    expect(
+      prescriptionLifecycle({ startsOn: '2026-12-10', endsOn: null, stoppedAt }, '2026-12-05'),
+    ).toBe('STOPPED');
+    expect(
+      prescriptionLifecycle({ startsOn: '2026-12-01', endsOn: null, stoppedAt }, '2026-12-05'),
+    ).toBe('STOPPED');
+    expect(
+      prescriptionLifecycle(
+        { startsOn: '2026-12-01', endsOn: '2026-12-02', stoppedAt },
+        '2026-12-05',
+      ),
+    ).toBe('STOPPED');
+  });
+  it('is unchanged when stoppedAt is null or omitted', () => {
+    expect(
+      prescriptionLifecycle(
+        { startsOn: '2026-12-01', endsOn: null, stoppedAt: null },
+        '2026-12-05',
+      ),
+    ).toBe('ACTIVE');
+    expect(prescriptionLifecycle({ startsOn: '2026-12-10', endsOn: null }, '2026-12-05')).toBe(
+      'PLANNED',
+    );
+    expect(
+      prescriptionLifecycle({ startsOn: '2026-12-01', endsOn: '2026-12-02' }, '2026-12-05'),
+    ).toBe('ENDED');
+  });
+});
+
+describe('DOSE_LOG_STATUSES', () => {
+  it('lists Taken and Skipped', () => {
+    expect(DOSE_LOG_STATUSES).toEqual(['TAKEN', 'SKIPPED']);
+  });
+});
+
+describe('normalizeDoseNote', () => {
+  it('trims, turns blank into null and caps at 500 code points', () => {
+    expect(normalizeDoseNote('  ok  ')).toBe('ok');
+    expect(normalizeDoseNote('   ')).toBeNull();
+    expect(normalizeDoseNote('a'.repeat(500))).toBe('a'.repeat(500));
+    expect(normalizeDoseNote('a'.repeat(501))).toEqual({
+      error: 'Enter a note of up to 500 characters.',
+    });
+  });
+  it('counts an emoji as one code point', () => {
+    expect(normalizeDoseNote('😀'.repeat(500))).toBe('😀'.repeat(500));
+    expect(normalizeDoseNote('😀'.repeat(501))).toEqual({
+      error: 'Enter a note of up to 500 characters.',
+    });
+  });
+});
+
+describe('checkStopTime', () => {
+  const now = new Date('2026-12-05T02:00:00Z');
+  const manila = (at: { date: string; time: string }) =>
+    checkStopTime(at, 'Asia/Manila', '2026-12-01', now);
+
+  it('returns the instant for a past time', () => {
+    expect(manila({ date: '2026-12-04', time: '09:00' })).toBe('2026-12-04T01:00:00.000Z');
+  });
+  it('allows now but not the future', () => {
+    expect(manila({ date: '2026-12-05', time: '10:00' })).toBe('2026-12-05T02:00:00.000Z');
+    expect(manila({ date: '2026-12-05', time: '10:01' })).toEqual({
+      error: "The stop time can't be in the future.",
+    });
+  });
+  it('rejects before the treatment started, allows the start midnight', () => {
+    expect(manila({ date: '2026-11-30', time: '23:59' })).toEqual({
+      error: "The stop time can't be before the treatment started.",
+    });
+    expect(manila({ date: '2026-12-01', time: '00:00' })).toBe('2026-11-30T16:00:00.000Z');
+  });
+  it('returns field errors for a bad time or date', () => {
+    expect(manila({ date: '2026-12-04', time: '25:00' })).toEqual({
+      error: 'Enter a time between 00:00 and 23:59.',
+    });
+    expect(manila({ date: '2026-13-01', time: '09:00' })).toEqual({ error: 'Enter a valid date.' });
+  });
+
+  describe('across daylight saving', () => {
+    const ny = new Date('2026-11-10T00:00:00Z');
+    const check = (at: Parameters<typeof checkStopTime>[0]) =>
+      checkStopTime(at, 'America/New_York', '2026-03-01', ny);
+    it('rejects a time that does not exist', () => {
+      expect(check({ date: '2026-03-08', time: '02:30' })).toEqual({
+        error:
+          "This time doesn't exist on that date because the clocks changed. Choose another time.",
+      });
+    });
+    it('asks which of two times, then takes the choice', () => {
+      expect(check({ date: '2026-11-01', time: '01:30' })).toEqual({
+        error: 'This time happens twice on that date. Choose the earlier or the later one.',
+      });
+      expect(check({ date: '2026-11-01', time: '01:30', repeated: 'EARLIER' })).toBe(
+        '2026-11-01T05:30:00.000Z',
+      );
+      expect(check({ date: '2026-11-01', time: '01:30', repeated: 'LATER' })).toBe(
+        '2026-11-01T06:30:00.000Z',
+      );
+    });
+  });
 });

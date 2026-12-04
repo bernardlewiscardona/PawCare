@@ -47,6 +47,11 @@ describe('resolveLocalTime', () => {
     });
   });
 
+  it('has no later instant for a normal or shifted time', () => {
+    expect(resolveLocalTime('2026-06-01', '09:00', 'America/New_York')).not.toHaveProperty('later');
+    expect(resolveLocalTime('2026-03-08', '02:30', 'America/New_York')).not.toHaveProperty('later');
+  });
+
   it('moves a time skipped by spring forward to the next valid time', () => {
     expect(resolveLocalTime('2026-03-08', '02:30', 'America/New_York')).toEqual({
       instant: '2026-03-08T07:00:00.000Z',
@@ -58,6 +63,7 @@ describe('resolveLocalTime', () => {
     expect(resolveLocalTime('2026-11-01', '01:30', 'America/New_York')).toEqual({
       instant: '2026-11-01T05:30:00.000Z',
       adjustment: 'repeated',
+      later: '2026-11-01T06:30:00.000Z',
     });
   });
 
@@ -69,6 +75,7 @@ describe('resolveLocalTime', () => {
     expect(resolveLocalTime('2026-04-05', '01:45', 'Australia/Lord_Howe')).toEqual({
       instant: '2026-04-04T14:45:00.000Z',
       adjustment: 'repeated',
+      later: '2026-04-04T15:15:00.000Z',
     });
   });
 });
