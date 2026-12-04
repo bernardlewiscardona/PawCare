@@ -3,6 +3,7 @@ import type { DataDeps } from '../deps';
 import type { ReconcileResult, SourceCheck } from '../types';
 import { reconcile } from './reconcile';
 import type { SourceAdapter } from './source';
+import { prescriptionSource } from './prescription-source';
 import { vaccineSource } from './vaccine-source';
 
 export interface RemindersRepository {
@@ -21,13 +22,14 @@ export interface RemindersRepository {
 const CURRENT_VERSION =
   's.owner_id = o.owner_id AND s.id = o.schedule_id AND s.schedule_version = o.schedule_version';
 const VACCINE_KEY = /^vaccine-due:([^:]+):(\d{4}-\d{2}-\d{2})$/;
+const DOSE_KEY = /^dose:([0-9a-f-]{36})$/;
 const marks = (n: number) => Array.from({ length: n }, () => '?').join(', ');
 
 export function createRemindersRepository(
   db: Database,
   deps: DataDeps,
   ownerId: string,
-  adapters: readonly SourceAdapter[] = [vaccineSource],
+  adapters: readonly SourceAdapter[] = [vaccineSource, prescriptionSource],
 ): RemindersRepository {
   return {
     reconcile: () =>
@@ -105,17 +107,47 @@ export function createRemindersRepository(
     checkSource: async (occurrenceId) => {
       const unavailable: SourceCheck = { available: false };
       const occ = await db.read((c) =>
-        c.get<{ occurrence_key: string; care_record_id: string }>(
-          `SELECT o.occurrence_key AS occurrence_key, s.care_record_id AS care_record_id
+        c.get<{ occurrence_key: string; care_record_id: string; kind: string }>(
+          `SELECT o.occurrence_key AS occurrence_key, s.care_record_id AS care_record_id,
+                  s.care_record_kind AS kind
              FROM reminder_occurrences o
              JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
             WHERE o.owner_id = ? AND o.id = ? AND o.state IN ('PENDING', 'AVAILABLE')
-              AND s.care_record_kind = 'VACCINE'`,
+              AND s.care_record_kind IN ('VACCINE', 'PRESCRIPTION')`,
           [ownerId, occurrenceId],
         ),
       );
-      const match = occ ? VACCINE_KEY.exec(occ.occurrence_key) : null;
-      if (!occ || !match) return unavailable;
+      if (!occ) return unavailable;
+
+      if (occ.kind === 'PRESCRIPTION') {
+        const dose = DOSE_KEY.exec(occ.occurrence_key);
+        if (!dose) return unavailable;
+        const row = await db.read((c) =>
+          c.get<{ pet_id: string; record_id: string; dose_id: string }>(
+            `SELECT r.pet_id AS pet_id, r.id AS record_id, d.id AS dose_id
+               FROM dose_occurrences d
+               JOIN prescriptions p ON p.owner_id = d.owner_id AND p.record_id = d.prescription_id
+               JOIN care_records r ON r.owner_id = p.owner_id AND r.id = p.record_id
+               JOIN pets pet ON pet.owner_id = p.owner_id AND pet.id = p.pet_id
+              WHERE d.owner_id = ? AND d.id = ? AND d.prescription_id = ?
+                AND d.invalidated_at IS NULL AND p.schedule_mode = 'FIXED_DAILY'
+                AND r.status = 'ACTIVE' AND pet.archived_at IS NULL`,
+            [ownerId, dose[1]!, occ.care_record_id],
+          ),
+        );
+        return row
+          ? {
+              available: true,
+              kind: 'PRESCRIPTION',
+              petId: row.pet_id,
+              recordId: row.record_id,
+              doseOccurrenceId: row.dose_id,
+            }
+          : unavailable;
+      }
+
+      const match = VACCINE_KEY.exec(occ.occurrence_key);
+      if (!match) return unavailable;
       const row = await db.read((c) =>
         c.get<{ pet_id: string; record_id: string }>(
           `SELECT d.pet_id AS pet_id, d.vaccination_id AS record_id
