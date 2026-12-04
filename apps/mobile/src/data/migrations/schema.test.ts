@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createDatabase, type Database } from '../database';
 import type { SqlConnection } from '../sql';
 import { openNodeConnection } from '../testing/node-sqlite';
-import { MigrationTooNewError, migrate } from './index';
+import { LATEST_VERSION, MigrationTooNewError, migrate } from './index';
 
 const OWNER = '01900000-0000-7000-8000-000000000001';
 const PET = '01900000-0000-7000-8000-000000000002';
@@ -41,9 +41,11 @@ function addPet(cols: Record<string, string | number | null> = {}, ownerId = OWN
 describe('migrate', () => {
   it('applies every migration once', async () => {
     const fresh = createDatabase(openNodeConnection());
-    expect(await migrate(fresh)).toEqual({ from: 0, to: 6 });
-    expect(await fresh.read((c) => c.get('PRAGMA user_version'))).toEqual({ user_version: 6 });
-    expect(await migrate(fresh)).toEqual({ from: 6, to: 6 });
+    expect(await migrate(fresh)).toEqual({ from: 0, to: LATEST_VERSION });
+    expect(await fresh.read((c) => c.get('PRAGMA user_version'))).toEqual({
+      user_version: LATEST_VERSION,
+    });
+    expect(await migrate(fresh)).toEqual({ from: LATEST_VERSION, to: LATEST_VERSION });
   });
 
   it('refuses a database from a newer app', async () => {
