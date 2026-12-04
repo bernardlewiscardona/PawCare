@@ -247,4 +247,13 @@ export interface ReconcileResult {
 
 /** RM-02: the result of re-checking a reminder's source when the owner opens it. */
 export type SourceCheck =
-  { available: true; kind: 'VACCINE'; petId: string; recordId: string } | { available: false };
+  | { available: true; kind: 'VACCINE'; petId: string; recordId: string }
+  /** RM-02-RX: a dose reminder; VC-03 logs Taken or Skipped against `doseOccurrenceId`. */
+  | {
+      available: true;
+      kind: 'PRESCRIPTION';
+      petId: string;
+      recordId: string;
+      doseOccurrenceId: string;
+    }
+  | { available: false };
