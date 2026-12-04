@@ -1,7 +1,10 @@
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 import { useData } from '@/data';
-import { createExpoNotificationPermissions } from '@/lib/notifications-expo';
+import {
+  createExpoExactAlarmPermission,
+  createExpoNotificationPermissions,
+} from '@/lib/notifications-expo';
 import {
   createExpoNotificationScheduler,
   installForegroundBanner,
@@ -18,6 +21,7 @@ export function ReminderRunner() {
     const runner = createReminderRunner({
       data,
       permissions: createExpoNotificationPermissions(),
+      exactAlarms: createExpoExactAlarmPermission(),
       scheduler: createExpoNotificationScheduler(),
       appState: {
         current: () => (AppState.currentState === 'active' ? 'active' : 'background'),

@@ -1,10 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TableName } from '../data';
+import type { ExactAlarmOs } from './exact-alarms';
 import { createReminderRunner, WATCHED_TABLES, type RunnerDeps } from './reminder-runner';
 
 const NOW = new Date('2026-12-04T10:00:00.000Z');
 
-function setup(over: { zone?: string; upcoming?: string | null } = {}) {
+function setup(
+  over: {
+    zone?: string;
+    upcoming?: string | null;
+    /** OS notification permission granted, so push is 'on'. */
+    pushOn?: boolean;
+    /** Ids the phone already holds. */
+    scheduled?: string[];
+    exact?: () => Promise<ExactAlarmOs>;
+  } = {},
+) {
   const calls: string[] = [];
   let listener: ((t: ReadonlySet<TableName>) => void) | null = null;
   let appListener: ((s: 'active' | 'background') => void) | null = null;
@@ -29,6 +40,7 @@ function setup(over: { zone?: string; upcoming?: string | null } = {}) {
         ),
         recordHandoffs: vi.fn(async () => {}),
         clearHandoffs: vi.fn(async () => {}),
+        dueOrDelivered: vi.fn(async () => []),
       },
       reminderPreferences: { get: vi.fn(async () => ({ pushEnabled: true })) },
       owner: { get: vi.fn(async () => ({ timeZone: over.zone ?? 'UTC' })) },
@@ -37,14 +49,27 @@ function setup(over: { zone?: string; upcoming?: string | null } = {}) {
         return unsubData;
       },
     } as never,
-    permissions: { read: vi.fn(async () => ({ granted: true, canAskAgain: true })) } as never,
+    permissions: {
+      read: vi.fn(async () =>
+        over.pushOn
+          ? { status: 'granted', canAskAgain: true }
+          : { granted: true, canAskAgain: true },
+      ),
+    } as never,
+    exactAlarms: {
+      read: vi.fn(over.exact ?? (async () => ({ granted: false, canAskAgain: true }))),
+    },
     scheduler: {
       scheduledIds: vi.fn(async () => {
         calls.push('sync');
-        return [];
+        return over.scheduled ?? [];
       }),
-      schedule: vi.fn(async () => {}),
-      cancel: vi.fn(async () => {}),
+      schedule: vi.fn(async (id: string) => {
+        calls.push(`schedule:${id}`);
+      }),
+      cancel: vi.fn(async (id: string) => {
+        calls.push(`cancel:${id}`);
+      }),
     },
     appState: {
       current: () => appCurrent,
@@ -98,6 +123,20 @@ describe('reminder runner', () => {
   it('watches the tables that change reminder sources', () => {
     expect(WATCHED_TABLES).toContain('vaccine_due_items');
     expect(WATCHED_TABLES).not.toContain('reminder_occurrences');
+  });
+
+  it('watches prescriptions and their times, but not the doses reconcile writes', async () => {
+    expect(WATCHED_TABLES).toEqual(expect.arrayContaining(['prescriptions', 'prescription_times']));
+    expect(WATCHED_TABLES).not.toContain('dose_occurrences');
+    const s = setup();
+    createReminderRunner(s.deps).start();
+    await flush();
+    s.emit('dose_occurrences');
+    await flush();
+    expect(runs(s.calls)).toBe(1);
+    s.emit('prescription_times');
+    await flush();
+    expect(runs(s.calls)).toBe(2);
   });
 
   it('start() runs once, reconcile before sync', async () => {
@@ -216,5 +255,54 @@ describe('reminder runner', () => {
     expect(s.unsubData).toHaveBeenCalled();
     expect(s.unsubApp).toHaveBeenCalled();
     expect(s.timers.at(-1)!.cleared).toBe(true);
+  });
+});
+
+describe('reminder runner: exact alarms', () => {
+  const resched = (c: string[]) => c.filter((x) => x === 'cancel:o1' || x === 'schedule:o1');
+
+  it('re-schedules everything on the first run when exact alarms are allowed, then not again', async () => {
+    const s = setup({
+      pushOn: true,
+      scheduled: ['o1'],
+      exact: async () => ({ granted: true, canAskAgain: true }),
+    });
+    const runner = createReminderRunner(s.deps);
+    runner.start();
+    await flush();
+    expect(resched(s.calls)).toEqual(['cancel:o1', 'schedule:o1']);
+    await runner.run();
+    expect(resched(s.calls)).toEqual(['cancel:o1', 'schedule:o1']);
+  });
+
+  it('re-schedules when the permission changes to allowed', async () => {
+    let granted = false;
+    const s = setup({
+      pushOn: true,
+      scheduled: ['o1'],
+      exact: async () => ({ granted, canAskAgain: true }),
+    });
+    const runner = createReminderRunner(s.deps);
+    runner.start();
+    await flush();
+    expect(resched(s.calls)).toEqual([]);
+    granted = true;
+    await runner.run();
+    expect(resched(s.calls)).toEqual(['cancel:o1', 'schedule:o1']);
+  });
+
+  it('treats an unreadable permission as not allowed and still syncs', async () => {
+    const s = setup({
+      pushOn: true,
+      scheduled: ['o1'],
+      exact: async () => {
+        throw new Error('native');
+      },
+    });
+    createReminderRunner(s.deps).start();
+    await flush();
+    expect(resched(s.calls)).toEqual([]);
+    expect(s.calls).toContain('sync');
+    expect(s.deps.log).not.toHaveBeenCalled();
   });
 });
