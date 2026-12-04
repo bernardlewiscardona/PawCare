@@ -35,7 +35,7 @@ export const prescriptionSource: SourceAdapter = {
          JOIN pets pet ON pet.owner_id = p.owner_id AND pet.id = p.pet_id
         WHERE d.owner_id = ? AND d.invalidated_at IS NULL AND d.scheduled_at_utc >= ?
           AND p.schedule_mode = 'FIXED_DAILY' AND r.status = 'ACTIVE'
-          AND pet.archived_at IS NULL
+          AND pet.archived_at IS NULL AND p.stopped_at IS NULL
         ORDER BY d.prescription_id, d.scheduled_at_utc`,
       [ownerId, since],
     );

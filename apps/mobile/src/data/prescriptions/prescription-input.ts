@@ -1,7 +1,7 @@
-import { SCHEDULE_MODES, type FieldErrors } from '@pawcare/core';
+import { MAX_INT4, SCHEDULE_MODES, type FieldErrors } from '@pawcare/core';
 import { validationFailed } from '../errors';
-import { INVALID, REQUIRED, asRecord, rejectUnknown } from '../shape';
-import type { CreatePrescriptionInput } from '../types';
+import { INVALID, REQUIRED, VERSION, asRecord, rejectUnknown } from '../shape';
+import type { CreatePrescriptionInput, StopPrescriptionInput } from '../types';
 
 const ALLOWED = [
   'petId',
@@ -43,4 +43,35 @@ export function parseCreatePrescriptionInput(input: unknown): CreatePrescription
   }
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as CreatePrescriptionInput;
+}
+
+/**
+ * Checks the shape of a stop (VC-03): `id`, the record's `version`, and an optional `at` whose
+ * date and time are strings and whose `repeated` is `EARLIER` or `LATER`. The rules on `at` itself
+ * (not in the future, not before the start, clock changes) run in the repository.
+ */
+export function parseStopPrescriptionInput(input: unknown): StopPrescriptionInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['id', 'version', 'at'], errors);
+  if (typeof record.id !== 'string') errors.id = [INVALID];
+  const { version } = record;
+  if (!Number.isInteger(version) || (version as number) < 1 || (version as number) > MAX_INT4) {
+    errors.version = [VERSION];
+  }
+  if (record.at !== undefined) {
+    const at = record.at;
+    const valid =
+      typeof at === 'object' &&
+      at !== null &&
+      !Array.isArray(at) &&
+      typeof (at as Record<string, unknown>).date === 'string' &&
+      typeof (at as Record<string, unknown>).time === 'string' &&
+      ((at as Record<string, unknown>).repeated === undefined ||
+        (at as Record<string, unknown>).repeated === 'EARLIER' ||
+        (at as Record<string, unknown>).repeated === 'LATER');
+    if (!valid) errors.at = [INVALID];
+  }
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as StopPrescriptionInput;
 }

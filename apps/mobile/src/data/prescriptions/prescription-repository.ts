@@ -2,6 +2,7 @@ import {
   checkDailyTimes,
   checkEndDate,
   checkStartDate,
+  checkStopTime,
   isRuleError,
   localDate,
   normalizeDoseInstructions,
@@ -20,12 +21,17 @@ import {
 import { recordChange } from '../change-log';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
-import { confirmationRequired, notFound, validationFailed } from '../errors';
+import { confirmationRequired, conflict, notFound, validationFailed } from '../errors';
 import { UUID, badCursor, parsePageQuery } from '../paging';
 import type { SqlConnection } from '../sql';
-import type { CreatePrescriptionInput, Prescription, PrescriptionPage } from '../types';
+import type {
+  CreatePrescriptionInput,
+  Prescription,
+  PrescriptionPage,
+  StopPrescriptionInput,
+} from '../types';
 import { readEligiblePrescriptions } from './eligibility';
-import { parseCreatePrescriptionInput } from './prescription-input';
+import { parseCreatePrescriptionInput, parseStopPrescriptionInput } from './prescription-input';
 
 export interface PrescriptionRepository {
   /** Records an owner-entered prescription and its daily times in one write. */
@@ -39,6 +45,13 @@ export interface PrescriptionRepository {
    * archived, not Ended today in its zone). Decides whether the exact-alarm prompt is offered.
    */
   hasDailySchedule(): Promise<boolean>;
+  /**
+   * VC-03: the owner stops a current treatment, now or at a past time in the prescription's zone.
+   * Unlogged doses from then on are cancelled (past ones too); logged doses stay. Unknown, another
+   * owner's or archived pet → `NOT_FOUND`; stale `version` → `CONFLICT`; not current, or a bad `at`
+   * → `VALIDATION_FAILED` (`at` errors are keyed `at`).
+   */
+  stop(input: StopPrescriptionInput): Promise<Prescription>;
 }
 
 interface PrescriptionRow {
@@ -59,12 +72,14 @@ interface PrescriptionRow {
   schedule_mode: ScheduleMode;
   time_zone: string;
   follows_owner_zone: number;
+  stopped_at: string | null;
 }
 
 const SELECT_PRESCRIPTION = `
   SELECT r.id, r.pet_id, r.status, r.provenance, r.void_reason, r.voided_at, r.version,
          r.created_at, r.updated_at, p.medication_name, p.dose_instructions, p.prescriber_name,
-         p.starts_on, p.ends_on, p.schedule_mode, p.time_zone, p.follows_owner_zone
+         p.starts_on, p.ends_on, p.schedule_mode, p.time_zone, p.follows_owner_zone,
+         p.stopped_at
   FROM care_records r
   JOIN prescriptions p ON p.owner_id = r.owner_id AND p.record_id = r.id`;
 
@@ -99,8 +114,9 @@ async function toPrescriptions(
       .map((t) => toContractTime(t.local_time)),
     timeZone: row.time_zone,
     followsOwnerZone: row.follows_owner_zone === 1,
+    stoppedAt: row.stopped_at,
     lifecycle: prescriptionLifecycle(
-      { startsOn: row.starts_on, endsOn: row.ends_on },
+      { startsOn: row.starts_on, endsOn: row.ends_on, stoppedAt: row.stopped_at },
       localDate(row.time_zone, now),
     ),
     status: row.status,
@@ -299,6 +315,72 @@ export function createPrescriptionRepository(
           nextCursor: rows.length > limit ? page[page.length - 1]!.id : null,
         };
       });
+    },
+
+    async stop(rawInput) {
+      const input = parseStopPrescriptionInput(rawInput);
+      return db.write(
+        ['care_records', 'prescriptions', 'dose_occurrences', 'change_log'],
+        async (c) => {
+          if (!UUID.test(input.id)) throw notFound();
+          const [row] = await readRows(c, ownerId, input.id);
+          if (!row || (await readActivePet(c, ownerId, row.pet_id)) === undefined) {
+            throw notFound();
+          }
+          const now = deps.now();
+          if (row.version !== input.version) {
+            const [current] = await toPrescriptions(c, ownerId, [row], now);
+            throw conflict('This prescription changed. Review it and try again.', current);
+          }
+          const [existing] = await toPrescriptions(c, ownerId, [row], now);
+          if (row.status !== 'ACTIVE' || existing!.lifecycle !== 'ACTIVE') {
+            throw validationFailed({ id: ['Only a current treatment can be stopped.'] });
+          }
+          let stoppedAt = now.toISOString();
+          if (input.at !== undefined) {
+            const resolved = checkStopTime(input.at, row.time_zone, row.starts_on, now);
+            if (isRuleError(resolved)) throw validationFailed({ at: [resolved.error] });
+            stoppedAt = resolved;
+          }
+
+          const at = now.toISOString();
+          await c.run(
+            `UPDATE prescriptions SET stopped_at = ?, schedule_version = schedule_version + 1
+              WHERE owner_id = ? AND record_id = ?`,
+            [stoppedAt, ownerId, row.id],
+          );
+          await c.run(
+            `UPDATE care_records SET version = version + 1, updated_at = ?
+              WHERE owner_id = ? AND id = ?`,
+            [at, ownerId, row.id],
+          );
+          // Unlogged doses from the stop instant on, past ones included; a logged dose stays.
+          await c.run(
+            `UPDATE dose_occurrences SET invalidated_at = ?
+              WHERE owner_id = ? AND prescription_id = ? AND invalidated_at IS NULL
+                AND scheduled_at_utc >= ?
+                AND NOT EXISTS (SELECT 1 FROM dose_logs l
+                                 WHERE l.owner_id = dose_occurrences.owner_id
+                                   AND l.dose_occurrence_id = dose_occurrences.id)`,
+            [at, ownerId, row.id, stoppedAt],
+          );
+          await recordChange(c, deps, {
+            ownerId,
+            entityType: 'care_record',
+            entityId: row.id,
+            entityVersion: row.version + 1,
+            action: 'prescription.stopped',
+            fields: ['stoppedAt', 'scheduleVersion'],
+          });
+          const [stopped] = await toPrescriptions(
+            c,
+            ownerId,
+            await readRows(c, ownerId, row.id),
+            now,
+          );
+          return stopped!;
+        },
+      );
     },
 
     async hasDailySchedule() {

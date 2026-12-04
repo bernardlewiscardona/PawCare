@@ -13,7 +13,7 @@ export interface EligiblePrescription {
 
 /**
  * This owner's prescriptions that get doses: a fixed daily schedule, an ACTIVE care record and a
- * pet that isn't archived. (VC-03 adds "not stopped".) Two queries, not one per prescription.
+ * pet that isn't archived, and not stopped (VC-03). Two queries, not one per prescription.
  */
 export async function readEligiblePrescriptions(
   c: SqlConnection,
@@ -31,7 +31,7 @@ export async function readEligiblePrescriptions(
        JOIN care_records r ON r.owner_id = p.owner_id AND r.id = p.record_id
        JOIN pets pet ON pet.owner_id = p.owner_id AND pet.id = p.pet_id
       WHERE p.owner_id = ? AND p.schedule_mode = 'FIXED_DAILY'
-        AND r.status = 'ACTIVE' AND pet.archived_at IS NULL
+        AND r.status = 'ACTIVE' AND pet.archived_at IS NULL AND p.stopped_at IS NULL
       ORDER BY p.record_id`,
     [ownerId],
   );

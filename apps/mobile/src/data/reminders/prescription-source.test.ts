@@ -57,6 +57,7 @@ async function setup() {
       [
         'pets',
         'care_records',
+        'prescriptions',
         'prescription_times',
         'dose_occurrences',
         'reminder_occurrences',
@@ -331,5 +332,21 @@ describe('prescription source: checkSource', () => {
     );
     expect(theirs).toBeDefined();
     expect(await s.check(theirs!.id)).toEqual({ available: false });
+  });
+});
+
+describe('prescription source: stopped prescriptions', () => {
+  it('wants no reminders for a stopped prescription, past-dose ones included', async () => {
+    const { rx, pass, sql, byState } = await setup();
+    const p = await rx();
+    await pass(START.toISOString());
+    expect((await byState('PENDING')).length).toBeGreaterThan(0);
+    await sql(
+      `UPDATE prescriptions SET stopped_at = ?, schedule_version = schedule_version + 1
+                WHERE record_id = ?`,
+      ['2026-12-03T04:00:00.000Z', p.id],
+    );
+    await pass('2026-12-03T13:00:00.000Z');
+    expect(await byState('PENDING')).toEqual([]);
   });
 });

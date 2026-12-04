@@ -18,6 +18,7 @@ export type {
   Prescription,
   CreatePrescriptionInput,
   PrescriptionPage,
+  StopPrescriptionInput,
   ReminderPreferences,
   UpdateReminderPreferencesInput,
   TimeZoneChangePreview,
