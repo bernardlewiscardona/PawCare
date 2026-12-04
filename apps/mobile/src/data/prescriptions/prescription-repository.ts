@@ -296,3 +296,39 @@ export function createPrescriptionRepository(
     },
   };
 }
+
+/**
+ * VC-02 / D-ERD-1: when the owner's zone changes, every prescription that follows it takes the new
+ * zone and a new `schedule_version` (`RM-02-RX` rebuilds future doses from it). The daily times
+ * stay as entered, and the care record's `version` doesn't change: this is not an owner edit.
+ * Runs inside the caller's write, which must include `'prescriptions'` and `'change_log'`.
+ */
+export async function followOwnerZone(
+  c: SqlConnection,
+  deps: DataDeps,
+  ownerId: string,
+  timeZone: string,
+): Promise<void> {
+  const moving = await c.all<{ id: string; version: number }>(
+    `SELECT p.record_id AS id, r.version FROM prescriptions p
+     JOIN care_records r ON r.owner_id = p.owner_id AND r.id = p.record_id
+     WHERE p.owner_id = ? AND p.follows_owner_zone = 1 AND p.time_zone <> ?
+     ORDER BY p.record_id`,
+    [ownerId, timeZone],
+  );
+  for (const row of moving) {
+    await c.run(
+      `UPDATE prescriptions SET time_zone = ?, schedule_version = schedule_version + 1
+       WHERE owner_id = ? AND record_id = ?`,
+      [timeZone, ownerId, row.id],
+    );
+    await recordChange(c, deps, {
+      ownerId,
+      entityType: 'care_record',
+      entityId: row.id,
+      entityVersion: row.version,
+      action: 'prescription.zone_followed',
+      fields: ['timeZone', 'scheduleVersion'],
+    });
+  }
+}
