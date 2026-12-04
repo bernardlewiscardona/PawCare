@@ -12,6 +12,7 @@ import type { DataDeps } from '../deps';
 import { conflict, notFound, validationFailed } from '../errors';
 import type { SqlConnection } from '../sql';
 import type { OwnerProfile, UpdateOwnerInput } from '../types';
+import { followOwnerZone } from '../prescriptions/prescription-repository';
 import { parseUpdateOwnerInput } from './owner-input';
 
 const PROFILE_FIELDS = ['displayName', 'phone', 'timeZone', 'weightUnit'] as const;
@@ -116,7 +117,7 @@ export function createOwnerRepository(db: Database, deps: DataDeps): OwnerReposi
       const input = parseUpdateOwnerInput(rawInput);
       const changes = normalizeChanges(input);
 
-      return db.write(['owners', 'change_log'], async (c) => {
+      return db.write(['owners', 'prescriptions', 'change_log'], async (c) => {
         const current = await readRow(c);
         if (!current) throw notFound();
         const setupRequired = current.profile_completed_at === null;
@@ -165,6 +166,9 @@ export function createOwnerRepository(db: Database, deps: DataDeps): OwnerReposi
           action: 'owner.profile_updated',
           fields: changedFields,
         });
+        if (changedFields.includes('timeZone')) {
+          await followOwnerZone(c, deps, current.id, updated.time_zone);
+        }
         return toProfile(updated);
       });
     },
