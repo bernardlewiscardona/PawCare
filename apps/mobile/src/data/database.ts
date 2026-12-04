@@ -15,6 +15,7 @@ export type TableName =
   | 'notification_handoffs'
   | 'prescriptions'
   | 'prescription_times'
+  | 'dose_occurrences'
   | 'change_log';
 
 export interface Database {
