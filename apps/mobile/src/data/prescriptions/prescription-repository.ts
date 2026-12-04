@@ -11,12 +11,17 @@ import {
   type FieldErrors,
   type ScheduleMode,
 } from '@pawcare/core';
-import { beforeBirthWarning, insertCareRecord, readActivePet } from '../care-records/care-record';
+import {
+  beforeBirthWarning,
+  insertCareRecord,
+  readActivePet,
+  readOwnedPetId,
+} from '../care-records/care-record';
 import { recordChange } from '../change-log';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
 import { confirmationRequired, notFound, validationFailed } from '../errors';
-import { UUID } from '../paging';
+import { UUID, badCursor, parsePageQuery } from '../paging';
 import type { SqlConnection } from '../sql';
 import type { CreatePrescriptionInput, Prescription, PrescriptionPage } from '../types';
 import { parseCreatePrescriptionInput } from './prescription-input';
@@ -251,8 +256,43 @@ export function createPrescriptionRepository(
       return found;
     },
 
-    async listForPet() {
-      throw new Error('Not implemented yet (VC-02 Task 4).');
+    async listForPet(petId, query = {}) {
+      const { limit, cursor } = parsePageQuery(query);
+      return db.read(async (c) => {
+        const ownedPetId = await readOwnedPetId(c, ownerId, petId);
+        if (ownedPetId === undefined) throw notFound();
+
+        let after: { occurrence_date: string; id: string } | undefined;
+        if (cursor !== undefined) {
+          after = await c.get<{ occurrence_date: string; id: string }>(
+            `SELECT occurrence_date, id FROM care_records
+             WHERE owner_id = ? AND pet_id = ? AND id = ? AND kind = 'PRESCRIPTION'`,
+            [ownerId, ownedPetId, cursor],
+          );
+          if (!after) throw badCursor();
+        }
+        // One row per prescription (times are read separately), so LIMIT counts prescriptions.
+        const rows = await c.all<PrescriptionRow>(
+          `${SELECT_PRESCRIPTION}
+           WHERE r.owner_id = ? AND r.pet_id = ? AND r.status = 'ACTIVE'
+             AND (? IS NULL OR (r.occurrence_date, r.id) < (?, ?))
+           ORDER BY r.occurrence_date DESC, r.id DESC
+           LIMIT ?`,
+          [
+            ownerId,
+            ownedPetId,
+            after?.id ?? null,
+            after?.occurrence_date ?? null,
+            after?.id ?? null,
+            limit + 1,
+          ],
+        );
+        const page = rows.slice(0, limit);
+        return {
+          data: await toPrescriptions(c, ownerId, page, deps.now()),
+          nextCursor: rows.length > limit ? page[page.length - 1]!.id : null,
+        };
+      });
     },
   };
 }
