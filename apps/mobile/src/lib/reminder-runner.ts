@@ -2,6 +2,7 @@
 // Plain logic (no expo-* or react-native); the component in `components/reminder-runner.tsx` wires it.
 import { nextLocalMidnight } from '@pawcare/core';
 import type { PawCareData, TableName } from '../data';
+import type { ExactAlarmPermission } from './exact-alarms';
 import { pushState, type NotificationPermissions } from './notifications';
 import { syncNotifications, type NotificationScheduler } from './notification-sync';
 
@@ -13,11 +14,15 @@ export const WATCHED_TABLES: readonly TableName[] = [
   'pets',
   'owners',
   'reminder_preferences',
+  'prescriptions',
+  'prescription_times',
 ];
 
 export interface RunnerDeps {
   data: Pick<PawCareData, 'reminders' | 'reminderPreferences' | 'owner' | 'subscribe'>;
   permissions: NotificationPermissions;
+  /** RM-02-RX: Android's exact-alarm permission; once allowed, every alarm is set again. */
+  exactAlarms: Pick<ExactAlarmPermission, 'read'>;
   scheduler: NotificationScheduler;
   appState: {
     current(): 'active' | 'background';
@@ -40,6 +45,8 @@ export function createReminderRunner(deps: RunnerDeps): {
   let queued = false;
   let stopped = false;
   let timer: { handle: unknown } | null = null;
+  /** The exact-alarm permission at the last successful sync; null before the first one. */
+  let lastExact: boolean | null = null;
 
   const disarm = () => {
     if (timer) timers.clear(timer.handle);
@@ -77,9 +84,21 @@ export function createReminderRunner(deps: RunnerDeps): {
     } catch (error) {
       deps.log('reconcile', error);
     }
+    let exact = false;
+    try {
+      exact = (await deps.exactAlarms.read()).granted;
+    } catch {
+      // Unreadable: treat as not allowed; alarms are set again once it reads as allowed.
+    }
     try {
       const state = pushState(await data.reminderPreferences.get(), await permissions.read());
-      await syncNotifications({ reminders: data.reminders, scheduler, pushState: state });
+      await syncNotifications({
+        reminders: data.reminders,
+        scheduler,
+        pushState: state,
+        rescheduleAll: exact && lastExact !== true,
+      });
+      lastExact = exact;
     } catch (error) {
       deps.log('sync', error);
     }
@@ -107,6 +126,7 @@ export function createReminderRunner(deps: RunnerDeps): {
 
   function start(): () => void {
     stopped = false;
+    lastExact = null;
     const offData = data.subscribe((tables) => {
       if (WATCHED_TABLES.some((t) => tables.has(t))) void run();
     });

@@ -31,8 +31,13 @@ export async function syncNotifications(deps: {
   >;
   scheduler: NotificationScheduler;
   pushState: PushState;
+  /**
+   * RM-02-RX: cancel and schedule again every notification kept. Alarms set before Android's
+   * exact-alarm permission was allowed stay inexact until they are scheduled again.
+   */
+  rescheduleAll?: boolean;
 }): Promise<SyncResult> {
-  const { reminders, scheduler, pushState } = deps;
+  const { reminders, scheduler, pushState, rescheduleAll = false } = deps;
   const result: SyncResult = { scheduled: 0, canceled: 0, failed: 0 };
   const wanted = pushState === 'on' ? await reminders.upcoming(SYNC_WINDOW) : [];
   const wantedIds = new Set(wanted.map((w) => w.occurrenceId));
@@ -60,11 +65,12 @@ export async function syncNotifications(deps: {
   // a handoff lost between `schedule` and `recordHandoffs` is healed on the next sync.
   const handedOff: string[] = [];
   for (const item of wanted) {
-    if (current.has(item.occurrenceId)) {
+    if (current.has(item.occurrenceId) && !rescheduleAll) {
       handedOff.push(item.occurrenceId);
       continue;
     }
     try {
+      if (current.has(item.occurrenceId)) await scheduler.cancel(item.occurrenceId);
       await scheduler.schedule(item.occurrenceId, new Date(item.triggerAt));
       handedOff.push(item.occurrenceId);
       result.scheduled += 1;

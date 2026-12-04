@@ -214,3 +214,53 @@ describe('syncNotifications with the real repository', () => {
     expect([...scheduled.keys()]).toEqual([id]);
   });
 });
+
+describe('syncNotifications: rescheduleAll', () => {
+  function fake(held: string[]) {
+    const calls: string[] = [];
+    const scheduler: NotificationScheduler = {
+      scheduledIds: async () => held,
+      schedule: async (id) => {
+        calls.push(`schedule:${id}`);
+      },
+      cancel: async (id) => {
+        calls.push(`cancel:${id}`);
+      },
+    };
+    const reminders = {
+      upcoming: vi.fn(async () =>
+        ['a', 'b', 'c'].map((id) => ({ occurrenceId: id, triggerAt: '2026-12-05T09:00:00.000Z' })),
+      ),
+      recordHandoffs: vi.fn(async (_ids: readonly string[]) => {}),
+      clearHandoffs: vi.fn(async (_ids: readonly string[]) => {}),
+      dueOrDelivered: vi.fn(async () => []),
+    };
+    return { calls, scheduler, reminders };
+  }
+
+  it('cancels and schedules again every notification it keeps', async () => {
+    const f = fake(['a', 'b', 'c']);
+    await syncNotifications({ ...f, pushState: 'on', rescheduleAll: true });
+    expect(f.calls).toEqual([
+      'cancel:a',
+      'schedule:a',
+      'cancel:b',
+      'schedule:b',
+      'cancel:c',
+      'schedule:c',
+    ]);
+    expect(f.reminders.recordHandoffs).toHaveBeenCalledWith(['a', 'b', 'c']);
+  });
+
+  it('leaves held notifications alone without it', async () => {
+    const f = fake(['a', 'b', 'c']);
+    await syncNotifications({ ...f, pushState: 'on' });
+    expect(f.calls).toEqual([]);
+  });
+
+  it('only cancels when push is off', async () => {
+    const f = fake(['a', 'b', 'c']);
+    await syncNotifications({ ...f, pushState: 'off', rescheduleAll: true });
+    expect(f.calls).toEqual(['cancel:a', 'cancel:b', 'cancel:c']);
+  });
+});
