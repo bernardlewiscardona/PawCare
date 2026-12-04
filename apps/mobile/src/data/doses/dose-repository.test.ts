@@ -163,14 +163,13 @@ describe('doses.log: which doses', () => {
 
   it('counts "today" in the prescription zone, not the owner zone', async () => {
     const { rx, doses, idOf, sql, failure } = await setup();
-    const p = await rx();
+    await rx();
     const id = await idOf(TOMORROW);
     await sql(
       `UPDATE dose_occurrences SET scheduled_at_utc = '2026-12-05T23:30:00.000Z' WHERE id = ?`,
       [id],
     );
     // Tomorrow (6 Dec 07:30) in Manila.
-    await sql(`UPDATE prescriptions SET follows_owner_zone = 1 WHERE record_id = ?`, [p.id]);
     expect((await failure(doses.log({ doseId: id, status: 'TAKEN' }))).details).toMatchObject({
       fields: { doseId: [MESSAGE.notYet] },
     });
@@ -215,7 +214,7 @@ describe('doses.log: which doses', () => {
     expect((await doses.get(logged)).actionable).toBe(false);
   });
 
-  it('blocks an unlogged dose after a Stop, but a logged one can still be corrected', async () => {
+  it('cancels an unlogged dose on a Stop (not found), but a logged one can still be corrected', async () => {
     const { rx, doses, idOf, stopper, failure } = await setup();
     const p = await rx();
     const early = await doses.log({ doseId: await idOf(LATER_TODAY), status: 'TAKEN' });
@@ -255,7 +254,6 @@ describe('doses.log: which doses', () => {
       ErrorCode.NOT_FOUND,
     );
     const other = await addOtherOwnerPet(db);
-    expect(other.ownerId).toBeDefined();
     const second = createDoseRepository(
       db,
       { newId: () => '', now: () => new Date(NOW) },
@@ -281,6 +279,28 @@ describe('doses.log: which doses', () => {
     expect((await bad({ doseId: id, status: 'TAKEN', note: null })).fields.note).toBeDefined();
     expect((await bad({ status: 'TAKEN' })).fields.doseId).toBeDefined();
     expect((await bad({ doseId: id })).fields.status).toBeDefined();
+  });
+});
+
+describe('doses.correct: which doses', () => {
+  it('answers an archived pet, another owner and a malformed id as not found', async () => {
+    const { rx, doses, idOf, sql, pet, db, failure } = await setup();
+    await rx();
+    const id = await idOf(EARLIER_TODAY);
+    await doses.log({ doseId: id, status: 'TAKEN' });
+    const other = await addOtherOwnerPet(db);
+    const second = createDoseRepository(
+      db,
+      { newId: () => '', now: () => new Date(NOW) },
+      other.ownerId,
+    );
+    const input = { doseId: id, version: 1, status: 'SKIPPED' as const };
+    expect((await failure(second.correct(input))).code).toBe(ErrorCode.NOT_FOUND);
+    expect((await failure(doses.correct({ ...input, doseId: 'not-a-uuid' }))).code).toBe(
+      ErrorCode.NOT_FOUND,
+    );
+    await sql('UPDATE pets SET archived_at = ? WHERE id = ?', [NOW, pet.id]);
+    expect((await failure(doses.correct(input))).code).toBe(ErrorCode.NOT_FOUND);
   });
 });
 
@@ -371,6 +391,39 @@ describe('doses.correct', () => {
     expect(
       (await bad({ doseId: id, version: 1, note: 'x'.repeat(501) })).fields.note,
     ).toBeDefined();
+  });
+});
+
+describe('doses: the day boundary', () => {
+  it('lists up to the end of today in the prescription zone, not the owner zone or UTC', async () => {
+    const { rx, doses, sql } = await setup();
+    const p = await rx();
+    // 02:00Z on 5 Dec is still 4 Dec in Los Angeles (UTC-8): doses before 08:00Z on 5 Dec count.
+    await sql(`UPDATE prescriptions SET follows_owner_zone = 0, time_zone = 'America/Los_Angeles'`);
+    const listed = (await doses.listForPrescription(p.id, { limit: 100 })).data.map(
+      (d) => d.scheduledAt,
+    );
+    expect(listed[0]).toBe(EARLIER_TODAY);
+    expect(listed).not.toContain(LATER_TODAY);
+  });
+
+  it('keeps a logged dose listed and correctable when its day moves past today', async () => {
+    const { rx, doses, idOf, sql, failure } = await setup();
+    const p = await rx();
+    const logged = await doses.log({ doseId: await idOf(LATER_TODAY), status: 'TAKEN' });
+    // Auckland is UTC+13: 12:00Z on 5 Dec is 01:00 on 6 Dec there, and "now" is still 5 Dec.
+    await sql(`UPDATE prescriptions SET follows_owner_zone = 0, time_zone = 'Pacific/Auckland'`);
+    const listed = (await doses.listForPrescription(p.id, { limit: 100 })).data.map(
+      (d) => d.scheduledAt,
+    );
+    expect(listed).toContain(LATER_TODAY);
+    expect(listed).not.toContain(TOMORROW);
+    expect((await doses.get(logged.id)).actionable).toBe(true);
+    const corrected = await doses.correct({ doseId: logged.id, version: 1, status: 'SKIPPED' });
+    expect(corrected.log!.status).toBe('SKIPPED');
+    // An unlogged dose in the same position is neither listed nor loggable.
+    const error = await failure(doses.log({ doseId: await idOf(TOMORROW), status: 'TAKEN' }));
+    expect(error.details).toMatchObject({ fields: { doseId: [MESSAGE.notYet] } });
   });
 });
 

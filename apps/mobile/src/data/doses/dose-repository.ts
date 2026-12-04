@@ -82,7 +82,11 @@ type DoseAction = 'OK' | 'NOT_FOUND' | 'NOT_YET' | 'VOIDED' | 'AFTER_STOP';
 /** Whether the owner may log (unlogged) or correct (logged) this dose now; one rule for both. */
 function doseAction(row: DoseRow, now: Date): DoseAction {
   if (row.invalidated_at !== null || row.pet_archived_at !== null) return 'NOT_FOUND';
-  if (localDate(row.time_zone, new Date(row.scheduled_at_utc)) > localDate(row.time_zone, now)) {
+  // A logged dose is always listed and correctable, whatever day it now falls on.
+  if (
+    row.log_id === null &&
+    localDate(row.time_zone, new Date(row.scheduled_at_utc)) > localDate(row.time_zone, now)
+  ) {
     return 'NOT_YET';
   }
   if (row.record_status !== 'ACTIVE') return 'VOIDED';
@@ -173,7 +177,7 @@ export function createDoseRepository(
         const rows = await c.all<DoseRow>(
           `${SELECT_DOSE}
            WHERE o.owner_id = ? AND o.prescription_id = ? AND o.invalidated_at IS NULL
-             AND o.scheduled_at_utc < ?
+             AND (o.scheduled_at_utc < ? OR l.id IS NOT NULL)
              AND (? IS NULL OR (o.scheduled_at_utc, o.id) < (?, ?))
            ORDER BY o.scheduled_at_utc DESC, o.id DESC
            LIMIT ?`,
