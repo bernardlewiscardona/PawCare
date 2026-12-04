@@ -33,6 +33,9 @@ import type {
 import { readEligiblePrescriptions } from './eligibility';
 import { parseCreatePrescriptionInput, parseStopPrescriptionInput } from './prescription-input';
 
+const CONFLICT_MESSAGE =
+  'This prescription was changed elsewhere. Review the latest version and try again.';
+
 export interface PrescriptionRepository {
   /** Records an owner-entered prescription and its daily times in one write. */
   create(input: CreatePrescriptionInput): Promise<Prescription>;
@@ -328,12 +331,9 @@ export function createPrescriptionRepository(
             throw notFound();
           }
           const now = deps.now();
-          if (row.version !== input.version) {
-            const [current] = await toPrescriptions(c, ownerId, [row], now);
-            throw conflict('This prescription changed. Review it and try again.', current);
-          }
-          const [existing] = await toPrescriptions(c, ownerId, [row], now);
-          if (row.status !== 'ACTIVE' || existing!.lifecycle !== 'ACTIVE') {
+          const [current] = await toPrescriptions(c, ownerId, [row], now);
+          if (row.version !== input.version) throw conflict(CONFLICT_MESSAGE, current);
+          if (row.status !== 'ACTIVE' || current!.lifecycle !== 'ACTIVE') {
             throw validationFailed({ id: ['Only a current treatment can be stopped.'] });
           }
           let stoppedAt = now.toISOString();
