@@ -31,8 +31,9 @@ export function createRemindersRepository(
 ): RemindersRepository {
   return {
     reconcile: () =>
-      db.write(['reminder_schedules', 'reminder_occurrences', 'notification_handoffs'], (c) =>
-        reconcile(c, deps, ownerId, adapters),
+      db.write(
+        ['reminder_schedules', 'reminder_occurrences', 'notification_handoffs', 'dose_occurrences'],
+        (c) => reconcile(c, deps, ownerId, adapters),
       ),
 
     upcoming: async (limit) => {

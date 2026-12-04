@@ -1,4 +1,5 @@
 import type { DataDeps } from '../deps';
+import { generateDoses } from './dose-generator';
 import { readReminderPreferences } from '../reminder-preferences/preferences-repository';
 import type { SqlConnection } from '../sql';
 import type { ReconcileResult } from '../types';
@@ -69,6 +70,9 @@ export async function reconcile(
     prefs: await readReminderPreferences(c, ownerId),
     now,
   };
+
+  // 0. (RM-02-RX) Keep prescriptions' future doses in step before any source reads them.
+  await generateDoses(c, deps, ownerId, now);
 
   // 2. Everything the sources want, grouped by the care record that owns the schedule.
   const bySource = new Map<string, DesiredOccurrence[]>();
