@@ -301,6 +301,15 @@ describe('prescriptions.stop: errors', () => {
         })
       ).fields,
     ).toHaveProperty('at');
+    expect(
+      (
+        await bad({
+          id: p.id,
+          version: 1,
+          at: { date: '2026-12-04', time: '09:00', repeat: 'EARLIER' },
+        })
+      ).fields,
+    ).toHaveProperty('repeat');
     expect((await bad({ id: p.id, version: 1, at: 'yesterday' })).fields).toHaveProperty('at');
   });
 });
@@ -310,14 +319,16 @@ describe('prescriptions.stop: afterwards', () => {
     const { seeded, stopper, reminders, db, doses } = await setup();
     const p = await seeded();
     expect(await stopper().hasDailySchedule()).toBe(true);
+    const pendingReminders = () =>
+      db.read((c) =>
+        c.all<{ id: string }>(`SELECT id FROM reminder_occurrences WHERE state = 'PENDING'`),
+      );
+    expect((await pendingReminders()).length).toBeGreaterThan(0);
     await stopper().stop({ id: p.id, version: p.version });
     const count = (await doses()).length;
     await reminders(NOW).reconcile();
     expect((await doses()).length).toBe(count);
-    const pending = await db.read((c) =>
-      c.all<{ id: string }>(`SELECT id FROM reminder_occurrences WHERE state = 'PENDING'`),
-    );
-    expect(pending).toEqual([]);
+    expect(await pendingReminders()).toEqual([]);
     expect(await stopper().hasDailySchedule()).toBe(false);
   });
 

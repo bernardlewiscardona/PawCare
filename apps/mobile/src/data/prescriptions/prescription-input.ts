@@ -71,6 +71,7 @@ export function parseStopPrescriptionInput(input: unknown): StopPrescriptionInpu
         (at as Record<string, unknown>).repeated === 'EARLIER' ||
         (at as Record<string, unknown>).repeated === 'LATER');
     if (!valid) errors.at = [INVALID];
+    else rejectUnknown(at as Record<string, unknown>, ['date', 'time', 'repeated'], errors);
   }
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as StopPrescriptionInput;
