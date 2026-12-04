@@ -1,3 +1,5 @@
+import type { PrescriptionLifecycle, ScheduleMode } from '@pawcare/core';
+
 export interface OwnerProfile {
   id: string;
   displayName: string | null;
@@ -144,6 +146,61 @@ export interface CreateVaccinationInput {
 
 export interface VaccinationPage {
   data: Vaccination[];
+  nextCursor: string | null;
+}
+
+/**
+ * How the vet's schedule is recorded (VC-02; defined in `@pawcare/core`). Only `FIXED_DAILY` has
+ * daily times; As needed and Manual (tapers, alternate days) are shown as recorded and never
+ * turned into daily doses.
+ */
+export type { ScheduleMode };
+
+/** An owner-entered prescription (VC-02): a care record of kind PRESCRIPTION plus its schedule. */
+export interface Prescription {
+  id: string;
+  petId: string;
+  medicationName: string;
+  /** The vet's instructions as entered; never parsed or calculated. */
+  doseInstructions: string;
+  prescriberName: string | null;
+  /** Date only, `YYYY-MM-DD`. */
+  startsOn: string;
+  /** Date only and inclusive, or `null` when no end date is known. */
+  endsOn: string | null;
+  scheduleMode: ScheduleMode;
+  /** `HH:MM` in `timeZone`, ascending; empty unless `FIXED_DAILY`. */
+  dailyTimes: string[];
+  /** The zone the daily times are in: the owner's zone while `followsOwnerZone`. */
+  timeZone: string;
+  followsOwnerZone: boolean;
+  /** Worked out when read from the dates and today in `timeZone` (VC-03 adds Stopped). */
+  lifecycle: PrescriptionLifecycle;
+  status: 'ACTIVE' | 'VOIDED';
+  provenance: 'OWNER_ENTERED';
+  voidReason: string | null;
+  voidedAt: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreatePrescriptionInput {
+  petId: string;
+  medicationName: string;
+  doseInstructions: string;
+  prescriberName?: string;
+  startsOn: string;
+  endsOn?: string;
+  scheduleMode: ScheduleMode;
+  /** `HH:MM` times for a `FIXED_DAILY` schedule (1–24, each once); none for the other modes. */
+  dailyTimes?: string[];
+  /** Set after the owner confirms a start date before the pet's birth date. */
+  confirmBeforeBirth?: boolean;
+}
+
+export interface PrescriptionPage {
+  data: Prescription[];
   nextCursor: string | null;
 }
 

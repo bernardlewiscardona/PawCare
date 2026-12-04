@@ -1,0 +1,258 @@
+import {
+  checkDailyTimes,
+  checkEndDate,
+  checkStartDate,
+  isRuleError,
+  localDate,
+  normalizeDoseInstructions,
+  normalizeMedicationName,
+  normalizePrescriberName,
+  prescriptionLifecycle,
+  type FieldErrors,
+  type ScheduleMode,
+} from '@pawcare/core';
+import { beforeBirthWarning, insertCareRecord, readActivePet } from '../care-records/care-record';
+import { recordChange } from '../change-log';
+import type { Database } from '../database';
+import type { DataDeps } from '../deps';
+import { confirmationRequired, notFound, validationFailed } from '../errors';
+import { UUID } from '../paging';
+import type { SqlConnection } from '../sql';
+import type { CreatePrescriptionInput, Prescription, PrescriptionPage } from '../types';
+import { parseCreatePrescriptionInput } from './prescription-input';
+
+export interface PrescriptionRepository {
+  /** Records an owner-entered prescription and its daily times in one write. */
+  create(input: CreatePrescriptionInput): Promise<Prescription>;
+  /** Any status, archived pets included. Unknown or another owner's → `NOT_FOUND`. */
+  get(id: string): Promise<Prescription>;
+  /** A pet's ACTIVE prescriptions, latest start first, ID as tiebreak; archived pets too. */
+  listForPet(petId: string, query?: { limit?: number; cursor?: string }): Promise<PrescriptionPage>;
+}
+
+interface PrescriptionRow {
+  id: string;
+  pet_id: string;
+  status: Prescription['status'];
+  provenance: Prescription['provenance'];
+  void_reason: string | null;
+  voided_at: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  medication_name: string;
+  dose_instructions: string;
+  prescriber_name: string | null;
+  starts_on: string;
+  ends_on: string | null;
+  schedule_mode: ScheduleMode;
+  time_zone: string;
+  follows_owner_zone: number;
+}
+
+const SELECT_PRESCRIPTION = `
+  SELECT r.id, r.pet_id, r.status, r.provenance, r.void_reason, r.voided_at, r.version,
+         r.created_at, r.updated_at, p.medication_name, p.dose_instructions, p.prescriber_name,
+         p.starts_on, p.ends_on, p.schedule_mode, p.time_zone, p.follows_owner_zone
+  FROM care_records r
+  JOIN prescriptions p ON p.owner_id = r.owner_id AND p.record_id = r.id`;
+
+/** `HH:MM:SS` as stored → `HH:MM` as in the contract. */
+const toContractTime = (stored: string) => stored.slice(0, 5);
+
+/** Rows → prescriptions, with their times read in one query (not one per prescription). */
+async function toPrescriptions(
+  c: SqlConnection,
+  ownerId: string,
+  rows: PrescriptionRow[],
+  now: Date,
+): Promise<Prescription[]> {
+  if (rows.length === 0) return [];
+  const times = await c.all<{ prescription_id: string; local_time: string }>(
+    `SELECT prescription_id, local_time FROM prescription_times
+     WHERE owner_id = ? AND prescription_id IN (${rows.map(() => '?').join(', ')})
+     ORDER BY local_time`,
+    [ownerId, ...rows.map((r) => r.id)],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    petId: row.pet_id,
+    medicationName: row.medication_name,
+    doseInstructions: row.dose_instructions,
+    prescriberName: row.prescriber_name,
+    startsOn: row.starts_on,
+    endsOn: row.ends_on,
+    scheduleMode: row.schedule_mode,
+    dailyTimes: times
+      .filter((t) => t.prescription_id === row.id)
+      .map((t) => toContractTime(t.local_time)),
+    timeZone: row.time_zone,
+    followsOwnerZone: row.follows_owner_zone === 1,
+    lifecycle: prescriptionLifecycle(
+      { startsOn: row.starts_on, endsOn: row.ends_on },
+      localDate(row.time_zone, now),
+    ),
+    status: row.status,
+    provenance: row.provenance,
+    voidReason: row.void_reason,
+    voidedAt: row.voided_at,
+    version: row.version,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+}
+
+interface PrescriptionFields {
+  medicationName: string;
+  doseInstructions: string;
+  prescriberName: string | null;
+  startsOn: string;
+  endsOn: string | null;
+  scheduleMode: ScheduleMode;
+  dailyTimes: string[];
+}
+
+/** Applies every field rule; throws one VALIDATION_FAILED listing all failures. */
+function normalizePrescription(dto: CreatePrescriptionInput): PrescriptionFields {
+  const errors: FieldErrors = {};
+  const take = <T>(field: string, result: T | { error: string }): T => {
+    if (isRuleError(result)) {
+      errors[field] = [result.error];
+      return undefined as T;
+    }
+    return result as T;
+  };
+  const startsOn = take<string>('startsOn', checkStartDate(dto.startsOn));
+  const fields: PrescriptionFields = {
+    medicationName: take('medicationName', normalizeMedicationName(dto.medicationName)),
+    doseInstructions: take('doseInstructions', normalizeDoseInstructions(dto.doseInstructions)),
+    prescriberName:
+      dto.prescriberName === undefined
+        ? null
+        : take('prescriberName', normalizePrescriberName(dto.prescriberName)),
+    startsOn,
+    // The end date is compared with the start date, so only once that one is valid.
+    endsOn:
+      dto.endsOn === undefined || startsOn === undefined
+        ? null
+        : take('endsOn', checkEndDate(dto.endsOn, startsOn)),
+    scheduleMode: dto.scheduleMode,
+    dailyTimes: take('dailyTimes', checkDailyTimes(dto.scheduleMode, dto.dailyTimes ?? [])),
+  };
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return fields;
+}
+
+async function readRows(c: SqlConnection, ownerId: string, id: string): Promise<PrescriptionRow[]> {
+  return c.all<PrescriptionRow>(`${SELECT_PRESCRIPTION} WHERE r.owner_id = ? AND r.id = ?`, [
+    ownerId,
+    id,
+  ]);
+}
+
+export function createPrescriptionRepository(
+  db: Database,
+  deps: DataDeps,
+  ownerId: string,
+): PrescriptionRepository {
+  return {
+    async create(rawInput) {
+      const dto = parseCreatePrescriptionInput(rawInput);
+      return db.write(
+        ['care_records', 'prescriptions', 'prescription_times', 'change_log'],
+        async (c) => {
+          const pet = await readActivePet(c, ownerId, dto.petId);
+          if (!pet) throw notFound();
+          const input = normalizePrescription(dto);
+          const birth = beforeBirthWarning(pet, input.startsOn);
+          if (birth !== null && dto.confirmBeforeBirth !== true) {
+            throw confirmationRequired({ startsOn: [birth] });
+          }
+
+          const owner = await c.get<{ time_zone: string }>(
+            'SELECT time_zone FROM owners WHERE id = ?',
+            [ownerId],
+          );
+          const id = deps.newId();
+          const at = deps.now().toISOString();
+          await insertCareRecord(c, {
+            id,
+            ownerId,
+            petId: pet.id,
+            kind: 'PRESCRIPTION',
+            occurrenceDate: input.startsOn,
+            at,
+          });
+          await c.run(
+            `INSERT INTO prescriptions (record_id, owner_id, pet_id, medication_name, dose_instructions,
+               prescriber_name, starts_on, ends_on, schedule_mode, time_zone, follows_owner_zone)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+            [
+              id,
+              ownerId,
+              pet.id,
+              input.medicationName,
+              input.doseInstructions,
+              input.prescriberName,
+              input.startsOn,
+              input.endsOn,
+              input.scheduleMode,
+              owner!.time_zone,
+            ],
+          );
+          for (const time of input.dailyTimes) {
+            await c.run(
+              `INSERT INTO prescription_times (id, owner_id, prescription_id, local_time)
+               VALUES (?, ?, ?, ?)`,
+              [deps.newId(), ownerId, id, `${time}:00`],
+            );
+          }
+          await recordChange(c, deps, {
+            ownerId,
+            entityType: 'care_record',
+            entityId: id,
+            entityVersion: 1,
+            action: 'prescription.created',
+            fields: [
+              'petId',
+              'medicationName',
+              'doseInstructions',
+              ...(input.prescriberName === null ? [] : ['prescriberName']),
+              'startsOn',
+              ...(input.endsOn === null ? [] : ['endsOn']),
+              'scheduleMode',
+              ...(input.dailyTimes.length === 0 ? [] : ['dailyTimes']),
+            ],
+          });
+          const [created] = await toPrescriptions(
+            c,
+            ownerId,
+            await readRows(c, ownerId, id),
+            deps.now(),
+          );
+          return created!;
+        },
+      );
+    },
+
+    async get(id) {
+      const found = UUID.test(id)
+        ? await db.read(async (c) => {
+            const [one] = await toPrescriptions(
+              c,
+              ownerId,
+              await readRows(c, ownerId, id),
+              deps.now(),
+            );
+            return one;
+          })
+        : undefined;
+      if (!found) throw notFound();
+      return found;
+    },
+
+    async listForPet() {
+      throw new Error('Not implemented yet (VC-02 Task 4).');
+    },
+  };
+}
