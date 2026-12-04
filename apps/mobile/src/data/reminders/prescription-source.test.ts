@@ -54,7 +54,14 @@ async function setup() {
     );
   const sql = (query: string, params: SqlValue[] = []) =>
     data.db.write(
-      ['pets', 'care_records', 'dose_occurrences', 'reminder_occurrences', 'notification_handoffs'],
+      [
+        'pets',
+        'care_records',
+        'prescription_times',
+        'dose_occurrences',
+        'reminder_occurrences',
+        'notification_handoffs',
+      ],
       (c) => c.run(query, params),
     );
   const handOff = (id: string) =>
@@ -120,6 +127,23 @@ describe('prescription source: one reminder per dose', () => {
       state: 'AVAILABLE',
       available_at: SECOND,
     });
+  });
+
+  it('after 20 days with the app closed, shows none of the old dose reminders', async () => {
+    for (const handedOff of [false, true]) {
+      const s = await setup();
+      await s.rx();
+      await s.pass(START.toISOString());
+      if (handedOff) for (const r of await s.reminders()) await s.handOff(r.id);
+      await s.pass('2026-12-23T02:00:00.000Z');
+      expect(await s.byState('AVAILABLE')).toEqual([]);
+      // Older than 14 days: cancelled by step 4 (the spec allows it); newer: suppressed.
+      const old = (await s.reminders()).filter(
+        (r) => r.trigger_at_utc < '2026-12-23T02:00:00.000Z',
+      );
+      expect(old).toHaveLength(28);
+      expect(old.every((r) => r.state === 'SUPPRESSED' || r.state === 'CANCELED')).toBe(true);
+    }
   });
 
   it('keeps the 24-hour rule for the last dose of a course', async () => {
@@ -192,6 +216,26 @@ describe('prescription source: one reminder per dose', () => {
     await pass('2026-12-03T05:00:00.000Z');
     expect(await doses()).toHaveLength(28);
     expect(await byState('PENDING')).toEqual([]);
+  });
+
+  it('keeps every pending reminder linked to its dose when the schedule version moves', async () => {
+    const { rx, pass, sql, reminders, ownerId, deps } = await setup();
+    const p = await rx();
+    await pass(START.toISOString());
+    await sql(
+      `DELETE FROM prescription_times WHERE prescription_id = ? AND local_time = '20:00:00'`,
+      [p.id],
+    );
+    await pass('2026-12-03T03:00:00.000Z');
+    await sql(
+      `INSERT INTO prescription_times (id, owner_id, prescription_id, local_time)
+       VALUES (?, ?, ?, '20:00:00')`,
+      [deps.newId(), ownerId, p.id],
+    );
+    await pass('2026-12-03T04:00:00.000Z');
+    const pending = (await reminders()).filter((r) => r.state === 'PENDING');
+    expect(pending).toHaveLength(28);
+    for (const r of pending) expect(r.occurrence_key).toBe(`dose:${r.dose_occurrence_id}`);
   });
 
   it('leaves vaccine reminders working in the same pass', async () => {

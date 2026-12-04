@@ -164,7 +164,12 @@ async function scheduleSource(
         item.lateTrigger !== null &&
         row.trigger_at_utc <= item.lateTrigger;
       if (row.trigger_at_utc === item.plannedTrigger || lateAdjustment) {
-        plan.push({ key: item.occurrenceKey, trigger: row.trigger_at_utc, kept: true });
+        plan.push({
+          key: item.occurrenceKey,
+          trigger: row.trigger_at_utc,
+          kept: true,
+          dose: item.doseOccurrenceId,
+        });
         continue;
       }
       timingChanged = true;
