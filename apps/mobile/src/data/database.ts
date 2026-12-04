@@ -13,6 +13,8 @@ export type TableName =
   | 'reminder_schedules'
   | 'reminder_occurrences'
   | 'notification_handoffs'
+  | 'prescriptions'
+  | 'prescription_times'
   | 'change_log';
 
 export interface Database {
