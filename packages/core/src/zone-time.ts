@@ -53,13 +53,13 @@ function offsetAt(zone: string, t: number): number {
 /**
  * The instant at which a local date (`YYYY-MM-DD`) and time (`HH:MM`) happen in `zone`. A time
  * skipped by a clock change moves to the next valid time (`'shifted'`); a time that happens twice
- * resolves to its first instant (`'repeated'`).
+ * resolves to its first instant (`'repeated'`), with the second in `later`.
  */
 export function resolveLocalTime(
   date: string,
   time: string,
   zone: string,
-): { instant: string; adjustment: LocalTimeAdjustment } {
+): { instant: string; adjustment: LocalTimeAdjustment; later?: string } {
   const [y, m, d] = date.split('-').map(Number);
   const [hh, mm] = time.split(':').map(Number);
   const local = Date.UTC(y!, m! - 1, d!, hh!, mm!);
@@ -70,10 +70,10 @@ export function resolveLocalTime(
     .filter((t) => wallTime(zone, t) === local)
     .sort((a, b) => a - b);
   if (matches.length > 0) {
-    return {
-      instant: new Date(matches[0]!).toISOString(),
-      adjustment: matches.length > 1 ? 'repeated' : 'none',
-    };
+    const instant = new Date(matches[0]!).toISOString();
+    return matches.length > 1
+      ? { instant, adjustment: 'repeated', later: new Date(matches[1]!).toISOString() }
+      : { instant, adjustment: 'none' };
   }
 
   // In a gap: the transition lies between `local - after` and `local - before`. Find the first
