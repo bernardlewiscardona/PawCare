@@ -76,6 +76,7 @@ describe('prescription repository: create and get', () => {
       followsOwnerZone: true,
       lifecycle: 'ACTIVE',
       status: 'ACTIVE',
+      stoppedAt: null,
       provenance: 'OWNER_ENTERED',
       voidReason: null,
       voidedAt: null,

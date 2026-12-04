@@ -1,4 +1,4 @@
-import type { PrescriptionLifecycle, ScheduleMode } from '@pawcare/core';
+import type { PrescriptionLifecycle, ScheduleMode, StopTimeInput } from '@pawcare/core';
 
 export interface OwnerProfile {
   id: string;
@@ -174,7 +174,9 @@ export interface Prescription {
   /** The zone the daily times are in: the owner's zone while `followsOwnerZone`. */
   timeZone: string;
   followsOwnerZone: boolean;
-  /** Worked out when read from the dates and today in `timeZone` (VC-03 adds Stopped). */
+  /** UTC instant the owner stopped the treatment, or `null`. */
+  stoppedAt: string | null;
+  /** Worked out when read: `STOPPED` once stopped, else from the dates and today in `timeZone`. */
   lifecycle: PrescriptionLifecycle;
   status: 'ACTIVE' | 'VOIDED';
   provenance: 'OWNER_ENTERED';
@@ -197,6 +199,14 @@ export interface CreatePrescriptionInput {
   dailyTimes?: string[];
   /** Set after the owner confirms a start date before the pet's birth date. */
   confirmBeforeBirth?: boolean;
+}
+
+/** VC-03: stop a current treatment. `at` (in the prescription's zone) defaults to now. */
+export interface StopPrescriptionInput {
+  id: string;
+  /** The care record's `version` as last read. */
+  version: number;
+  at?: StopTimeInput;
 }
 
 export interface PrescriptionPage {
