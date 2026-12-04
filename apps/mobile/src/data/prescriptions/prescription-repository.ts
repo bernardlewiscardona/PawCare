@@ -24,6 +24,7 @@ import { confirmationRequired, notFound, validationFailed } from '../errors';
 import { UUID, badCursor, parsePageQuery } from '../paging';
 import type { SqlConnection } from '../sql';
 import type { CreatePrescriptionInput, Prescription, PrescriptionPage } from '../types';
+import { readEligiblePrescriptions } from './eligibility';
 import { parseCreatePrescriptionInput } from './prescription-input';
 
 export interface PrescriptionRepository {
@@ -33,6 +34,11 @@ export interface PrescriptionRepository {
   get(id: string): Promise<Prescription>;
   /** A pet's ACTIVE prescriptions, latest start first, ID as tiebreak; archived pets too. */
   listForPet(petId: string, query?: { limit?: number; cursor?: string }): Promise<PrescriptionPage>;
+  /**
+   * RM-02-RX: whether any daily schedule still produces doses (fixed daily, not voided, pet not
+   * archived, not Ended today in its zone). Decides whether the exact-alarm prompt is offered.
+   */
+  hasDailySchedule(): Promise<boolean>;
 }
 
 interface PrescriptionRow {
@@ -293,6 +299,18 @@ export function createPrescriptionRepository(
           nextCursor: rows.length > limit ? page[page.length - 1]!.id : null,
         };
       });
+    },
+
+    async hasDailySchedule() {
+      const now = deps.now();
+      const eligible = await db.read((c) => readEligiblePrescriptions(c, ownerId));
+      return eligible.some(
+        (p) =>
+          prescriptionLifecycle(
+            { startsOn: p.startsOn, endsOn: p.endsOn },
+            localDate(p.timeZone, now),
+          ) !== 'ENDED',
+      );
     },
   };
 }
