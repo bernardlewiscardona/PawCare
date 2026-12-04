@@ -59,7 +59,8 @@ export function nextScheduledAfter(rx: EligiblePrescription, instant: string): s
  * zone change, a restored pet or an edit never invents doses that "already happened". Future
  * doses that no longer fit (older version, removed time, ineligible) are invalidated; a desired
  * instant with an invalidated row of the current version is re-validated rather than inserted
- * (the version/instant key counts invalidated rows). Writes no change_log rows.
+ * (the version/instant key counts invalidated rows). A logged dose is never invalidated. Writes
+ * no change_log rows.
  */
 export async function generateDoses(
   c: SqlConnection,
@@ -89,8 +90,20 @@ export async function generateDoses(
       [ownerId, id, nowIso],
     );
 
+    // A logged dose is the owner's record of what happened: never invalidated here.
+    const logged = new Set(
+      (
+        await c.all<{ id: string }>(
+          `SELECT d.id FROM dose_occurrences d
+             JOIN dose_logs l ON l.owner_id = d.owner_id AND l.dose_occurrence_id = d.id
+            WHERE d.owner_id = ? AND d.prescription_id = ? AND d.scheduled_at_utc > ?`,
+          [ownerId, id, nowIso],
+        )
+      ).map((r) => r.id),
+    );
+
     for (const row of rows) {
-      if (row.invalidated_at !== null) continue;
+      if (row.invalidated_at !== null || logged.has(row.id)) continue;
       if (row.schedule_version === version && wanted.has(row.scheduled_at_utc)) continue;
       await c.run('UPDATE dose_occurrences SET invalidated_at = ? WHERE owner_id = ? AND id = ?', [
         nowIso,

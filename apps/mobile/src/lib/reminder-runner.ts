@@ -16,6 +16,7 @@ export const WATCHED_TABLES: readonly TableName[] = [
   'reminder_preferences',
   'prescriptions',
   'prescription_times',
+  'dose_logs',
 ];
 
 export interface RunnerDeps {

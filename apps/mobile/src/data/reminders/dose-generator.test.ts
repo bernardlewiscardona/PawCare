@@ -50,7 +50,18 @@ async function setup(now = START) {
       c.run(query, params),
     );
   const ownerVersion = async () => (await data.owner.get()).version;
-  return { ...data, pet, rx, pass, doses, valid, instants, sql, ownerVersion };
+  return {
+    ...data,
+    doses_repo: data.doses,
+    pet,
+    rx,
+    pass,
+    doses,
+    valid,
+    instants,
+    sql,
+    ownerVersion,
+  };
 }
 
 describe('dose generation: the window', () => {
@@ -191,6 +202,29 @@ describe('dose generation: zones', () => {
     expect(v2.every((d) => d.invalidated_at === null && d.scheduled_at_utc > now)).toBe(true);
     expect(v2[0]!.scheduled_at_utc).toBe('2026-12-04T04:00:00.000Z'); // 20:00 in Los Angeles
     expect(v2[27]!.scheduled_at_utc).toBe('2026-12-17T16:00:00.000Z');
+  });
+
+  it('keeps a logged dose through a zone change and adds no second dose at its instant', async () => {
+    const { rx, pass, doses, owner, ownerVersion, doses_repo } = await setup();
+    await rx();
+    await pass(START.toISOString());
+    const first = (await doses())[0]!;
+    await doses_repo.log({ doseId: first.id, status: 'TAKEN' });
+    // Same UTC offset, so the new version wants the same instants; the version still moves.
+    await owner.update({ version: await ownerVersion(), timeZone: 'Asia/Singapore' });
+    await pass(START.toISOString());
+
+    const rows = await doses();
+    const logged = rows.find((d) => d.id === first.id)!;
+    expect(logged).toMatchObject({ invalidated_at: null, schedule_version: 1 });
+    const atInstant = rows.filter(
+      (d) => d.scheduled_at_utc === first.scheduled_at_utc && d.invalidated_at === null,
+    );
+    expect(atInstant.map((d) => d.id)).toEqual([first.id]);
+    // An unlogged future dose is still replaced by the new version.
+    const next = rows.filter((d) => d.scheduled_at_utc === '2026-12-04T00:00:00.000Z');
+    expect(next.find((d) => d.schedule_version === 1)!.invalidated_at).not.toBeNull();
+    expect(next.find((d) => d.schedule_version === 2)!.invalidated_at).toBeNull();
   });
 
   it('leaves a pinned prescription in its own zone', async () => {

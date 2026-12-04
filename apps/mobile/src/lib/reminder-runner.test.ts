@@ -139,6 +139,16 @@ describe('reminder runner', () => {
     expect(runs(s.calls)).toBe(2);
   });
 
+  it('watches dose logs: logging a dose changes its reminder', async () => {
+    expect(WATCHED_TABLES).toContain('dose_logs');
+    const s = setup();
+    createReminderRunner(s.deps).start();
+    await flush();
+    s.emit('dose_logs');
+    await flush();
+    expect(runs(s.calls)).toBe(2);
+  });
+
   it('start() runs once, reconcile before sync', async () => {
     const s = setup();
     createReminderRunner(s.deps).start();
