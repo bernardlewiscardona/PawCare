@@ -12,6 +12,10 @@ import { createPetRepository, type PetRepository } from '../pets/pet-repository'
 import { createMedicalRepository, type MedicalRepository } from '../medical/medical-repository';
 import { createVaccineRepository, type VaccineRepository } from '../vaccines/vaccine-repository';
 import {
+  createPrescriptionRepository,
+  type PrescriptionRepository,
+} from '../prescriptions/prescription-repository';
+import {
   createReminderPreferencesRepository,
   type ReminderPreferencesRepository,
 } from '../reminder-preferences/preferences-repository';
@@ -28,6 +32,7 @@ export async function openTestData(options: { now?: Date } = {}): Promise<{
   pets: PetRepository;
   medical: MedicalRepository;
   vaccines: VaccineRepository;
+  prescriptions: PrescriptionRepository;
   reminderPreferences: ReminderPreferencesRepository;
   reminders: RemindersRepository;
   ownerId: string;
@@ -49,6 +54,7 @@ export async function openTestData(options: { now?: Date } = {}): Promise<{
     pets: createPetRepository(db, deps, ownerId),
     medical: createMedicalRepository(db, deps, ownerId),
     vaccines: createVaccineRepository(db, deps, ownerId),
+    prescriptions: createPrescriptionRepository(db, deps, ownerId),
     reminderPreferences: createReminderPreferencesRepository(db, deps, ownerId),
     reminders: createRemindersRepository(db, deps, ownerId),
     ownerId,
