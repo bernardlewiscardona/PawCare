@@ -6,6 +6,7 @@ import { migration0004 } from './0004-vaccinations';
 import { migration0005 } from './0005-reminder-preferences';
 import { migration0006 } from './0006-reminders';
 import { migration0007 } from './0007-prescriptions';
+import { migration0008 } from './0008-dose-occurrences';
 
 export interface Migration {
   version: number;
@@ -21,6 +22,7 @@ export const MIGRATIONS: readonly Migration[] = [
   migration0005,
   migration0006,
   migration0007,
+  migration0008,
 ];
 export const LATEST_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1]!.version;
 
