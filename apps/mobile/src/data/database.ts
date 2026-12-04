@@ -16,6 +16,7 @@ export type TableName =
   | 'prescriptions'
   | 'prescription_times'
   | 'dose_occurrences'
+  | 'dose_logs'
   | 'change_log';
 
 export interface Database {

@@ -69,7 +69,9 @@ const addDose = (cols: Record<string, SqlValue> = {}) =>
 
 describe('dose_occurrences (0008)', () => {
   it('is at version 8 and accepts a valid row', async () => {
-    expect(await conn.get('PRAGMA user_version')).toEqual({ user_version: 8 });
+    expect(
+      (await conn.get<{ user_version: number }>('PRAGMA user_version'))!.user_version,
+    ).toBeGreaterThanOrEqual(8);
     await addDose();
     expect(await conn.get('SELECT schedule_version, invalidated_at FROM dose_occurrences')).toEqual(
       { schedule_version: 1, invalidated_at: null },
