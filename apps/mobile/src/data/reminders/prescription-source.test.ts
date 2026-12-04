@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createDoseRepository } from '../doses/dose-repository';
 import type { SqlValue } from '../sql';
 import { addOtherOwnerPet, openReadyTestData } from '../testing/test-data';
 import type { CreatePrescriptionInput } from '../types';
@@ -73,7 +74,17 @@ async function setup() {
     ]);
   const byState = async (state: string) =>
     (await reminders()).filter((r) => r.kind === 'PRESCRIPTION' && r.state === state);
-  return { ...data, pet, rx, repo, pass, reminders, doses, sql, handOff, byState };
+  // Logs a dose as the owner would at `iso` (a dose can be logged on or before its local day).
+  const logAt = (iso: string, doseId: string, status: 'TAKEN' | 'SKIPPED' = 'TAKEN') =>
+    createDoseRepository(data.db, { ...data.deps, now: () => new Date(iso) }, data.ownerId).log({
+      doseId,
+      status,
+    });
+  const logRows = () =>
+    data.db.read((c) =>
+      c.all<Record<string, unknown>>('SELECT * FROM dose_logs ORDER BY dose_occurrence_id'),
+    );
+  return { ...data, logAt, logRows, pet, rx, repo, pass, reminders, doses, sql, handOff, byState };
 }
 
 describe('prescription source: one reminder per dose', () => {
@@ -348,5 +359,81 @@ describe('prescription source: stopped prescriptions', () => {
     );
     await pass('2026-12-03T13:00:00.000Z');
     expect(await byState('PENDING')).toEqual([]);
+  });
+});
+
+describe('prescription source: logged doses', () => {
+  const DAY2_01 = '2026-12-04T01:00:00.000Z';
+
+  it('cancels the pending reminder of a logged dose on the next pass', async () => {
+    const { rx, pass, doses, logAt, reminders } = await setup();
+    await rx();
+    await pass(START.toISOString());
+    const first = (await doses())[0]!;
+    await logAt(START.toISOString(), first.id);
+    await pass(START.toISOString());
+    const rows = await reminders();
+    expect(rows.find((r) => r.dose_occurrence_id === first.id)!.state).toBe('CANCELED');
+    expect(rows.filter((r) => r.state === 'PENDING')).toHaveLength(27);
+  });
+
+  it('keeps the expiry of the dose before a logged dose at the logged dose time', async () => {
+    const { rx, pass, doses, logAt, reminders } = await setup();
+    await rx();
+    await pass(START.toISOString());
+    const [first, second] = await doses();
+    await logAt(DAY2_01, second!.id);
+    await pass(DAY2_01);
+    const rows = await reminders();
+    // The second dose is due and logged; the first reminder still ends when it was due.
+    expect(rows.find((r) => r.dose_occurrence_id === first!.id)!.state).toBe('SUPPRESSED');
+    expect(rows.find((r) => r.dose_occurrence_id === second!.id)!.state).toBe('CANCELED');
+  });
+
+  it('leaves an available reminder available when its dose is logged later', async () => {
+    const { rx, pass, doses, logAt, reminders, repo } = await setup();
+    await rx();
+    await pass(START.toISOString());
+    const first = (await doses())[0]!;
+    const at = '2026-12-03T12:01:00.000Z';
+    await pass(at);
+    await logAt(at, first.id);
+    await pass(at);
+    const row = (await reminders()).find((r) => r.dose_occurrence_id === first.id)!;
+    expect(row.state).toBe('AVAILABLE');
+    expect(await repo(at).checkSource(row.id)).toMatchObject({
+      available: true,
+      kind: 'PRESCRIPTION',
+      doseOccurrenceId: first.id,
+    });
+  });
+
+  it("leaves another prescription's reminder at the same time pending", async () => {
+    const { rx, pass, doses, logAt, reminders } = await setup();
+    await rx();
+    await rx({ medicationName: 'Cerenia' });
+    await pass(START.toISOString());
+    const dose = (await doses()).find((d) => d.scheduled_at_utc === FIRST)!;
+    expect((await doses()).filter((d) => d.scheduled_at_utc === FIRST)).toHaveLength(2);
+    await logAt(START.toISOString(), dose.id);
+    await pass(START.toISOString());
+    const rows = (await reminders()).filter((r) => r.trigger_at_utc === FIRST);
+    expect(rows.map((r) => r.state).sort()).toEqual(['CANCELED', 'PENDING']);
+  });
+
+  it('never writes a dose log while reconciling', async () => {
+    const { rx, pass, doses, logAt, logRows, handOff, reminders } = await setup();
+    await rx();
+    await pass(START.toISOString());
+    expect(await logRows()).toEqual([]);
+    await handOff((await reminders())[0]!.id);
+    await pass('2026-12-03T12:01:00.000Z');
+    await pass(DAY2_01);
+    expect(await logRows()).toEqual([]);
+    await logAt(DAY2_01, (await doses())[1]!.id, 'SKIPPED');
+    const before = await logRows();
+    await pass(DAY2_01);
+    await pass('2026-12-05T00:00:00.000Z');
+    expect(await logRows()).toEqual(before);
   });
 });
