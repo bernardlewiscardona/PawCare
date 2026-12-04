@@ -1,4 +1,9 @@
-import type { PrescriptionLifecycle, ScheduleMode, StopTimeInput } from '@pawcare/core';
+import type {
+  DoseLogStatus,
+  PrescriptionLifecycle,
+  ScheduleMode,
+  StopTimeInput,
+} from '@pawcare/core';
 
 export interface OwnerProfile {
   id: string;
@@ -212,6 +217,49 @@ export interface StopPrescriptionInput {
 export interface PrescriptionPage {
   data: Prescription[];
   nextCursor: string | null;
+}
+
+/** VC-03: the owner's log of a dose. A log is corrected, never removed. */
+export interface DoseLog {
+  status: DoseLogStatus;
+  note: string | null;
+  /** When it was logged or last corrected (ISO UTC). */
+  actedAt: string;
+  version: number;
+  updatedAt: string;
+}
+
+export interface Dose {
+  id: string;
+  prescriptionId: string;
+  petId: string;
+  /** ISO UTC. */
+  scheduledAt: string;
+  /** The prescription's zone, for display. */
+  timeZone: string;
+  log: DoseLog | null;
+  /** The owner may log it now (when unlogged) or correct its log (when logged). */
+  actionable: boolean;
+}
+
+export interface DosePage {
+  data: Dose[];
+  nextCursor: string | null;
+}
+
+export interface LogDoseInput {
+  doseId: string;
+  status: DoseLogStatus;
+  note?: string;
+}
+
+export interface CorrectDoseInput {
+  doseId: string;
+  /** The log's `version` as last read. */
+  version: number;
+  status?: DoseLogStatus;
+  /** `null` clears the note. */
+  note?: string | null;
 }
 
 /** RM-01: the owner's reminder settings. Notifications are scheduled on this phone. */
