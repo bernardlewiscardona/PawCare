@@ -1,9 +1,16 @@
 import type { DataDeps } from '../deps';
 import { generateDoses } from './dose-generator';
+import { rootKey } from './keys';
 import { readReminderPreferences } from '../reminder-preferences/preferences-repository';
 import type { SqlConnection } from '../sql';
 import type { ReconcileResult } from '../types';
-import type { DesiredOccurrence, ReminderKind, SourceAdapter, SourceRef } from './source';
+import type {
+  DesiredOccurrence,
+  ReminderKind,
+  SourceAdapter,
+  SourceContext,
+  SourceRef,
+} from './source';
 
 const DELAYED_AFTER_MS = 15 * 60 * 1000;
 /** The spec's outage rule: a trigger missed by more than this is suppressed, never shown. */
@@ -60,6 +67,28 @@ function scheduleSourceRef(s: {
 }
 
 /**
+ * What every source reads: the owner's zone and reminder preferences at `now`. Null before profile
+ * setup, when the zone is a placeholder and nothing can be timed yet.
+ */
+export async function sourceContext(
+  c: SqlConnection,
+  ownerId: string,
+  now: Date,
+): Promise<SourceContext | null> {
+  const owner = await c.get<{ time_zone: string; profile_completed_at: string | null }>(
+    'SELECT time_zone, profile_completed_at FROM owners WHERE id = ?',
+    [ownerId],
+  );
+  if (!owner || owner.profile_completed_at === null) return null;
+  return {
+    ownerId,
+    zone: owner.time_zone,
+    prefs: await readReminderPreferences(c, ownerId),
+    now,
+  };
+}
+
+/**
  * One reconcile pass (design steps 1–5): turns what the sources want into stored occurrences,
  * retires what they no longer want, and moves passed triggers to the inbox. Idempotent, and
  * writes no change_log rows: occurrences are derived from sources whose changes are logged.
@@ -71,21 +100,12 @@ export async function reconcile(
   adapters: readonly SourceAdapter[],
 ): Promise<ReconcileResult> {
   const result: ReconcileResult = { added: 0, canceled: 0, suppressed: 0, available: 0 };
-  const owner = await c.get<{ time_zone: string; profile_completed_at: string | null }>(
-    'SELECT time_zone, profile_completed_at FROM owners WHERE id = ?',
-    [ownerId],
-  );
-  // 1. Before profile setup the zone is a placeholder: nothing can be timed yet.
-  if (!owner || owner.profile_completed_at === null) return result;
-
   const now = deps.now();
+  // 1. Before profile setup the zone is a placeholder: nothing can be timed yet.
+  const ctx = await sourceContext(c, ownerId, now);
+  if (ctx === null) return result;
+
   const pass: Pass = { c, deps, ownerId, now: now.toISOString(), result, expiries: new Map() };
-  const ctx = {
-    ownerId,
-    zone: owner.time_zone,
-    prefs: await readReminderPreferences(c, ownerId),
-    now,
-  };
 
   // 0. (RM-02-RX) Keep prescriptions' future doses in step before any source reads them.
   await generateDoses(c, deps, ownerId, now);
@@ -335,14 +355,18 @@ function readRetirableCustom(p: Pass): Promise<RetireRow[]> {
   );
 }
 
-/** Unwanted rows: an archived pet suppresses them (and flags the schedule), anything else cancels. */
+/**
+ * Unwanted rows: an archived pet suppresses them (and flags the schedule), anything else cancels.
+ * RM-04: a snooze follow-up is wanted while its root key is, so it goes when its root would.
+ */
 async function retireRows(
   p: Pass,
   wanted: ReadonlySet<string>,
   rows: readonly RetireRow[],
 ): Promise<void> {
   for (const row of rows) {
-    if (wanted.has(sourceKey({ kind: row.kind, id: row.source_id }, row.occurrence_key))) continue;
+    const key = rootKey(row.occurrence_key);
+    if (wanted.has(sourceKey({ kind: row.kind, id: row.source_id }, key))) continue;
     if (row.archived_at === null) {
       await setState(p, row.id, 'CANCELED');
       p.result.canceled += 1;
@@ -399,8 +423,9 @@ async function deliverDue(p: Pass): Promise<void> {
   const nowMs = Date.parse(p.now);
   for (const row of rows) {
     const source = scheduleSourceRef(row);
+    // RM-04: a snooze follow-up expires with its root (a dose's next dose, the next day's alert).
     const expiresAt =
-      source === null ? undefined : p.expiries.get(sourceKey(source, row.occurrence_key));
+      source === null ? undefined : p.expiries.get(sourceKey(source, rootKey(row.occurrence_key)));
     if (expiresAt !== undefined && expiresAt <= p.now) {
       await setState(p, row.id, 'SUPPRESSED');
       p.result.suppressed += 1;
