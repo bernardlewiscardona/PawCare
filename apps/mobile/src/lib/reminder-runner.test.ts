@@ -139,6 +139,10 @@ describe('reminder runner', () => {
     expect(runs(s.calls)).toBe(2);
   });
 
+  it('watches custom reminders', () => {
+    expect(WATCHED_TABLES).toContain('custom_reminders');
+  });
+
   it('watches dose logs: logging a dose changes its reminder', async () => {
     expect(WATCHED_TABLES).toContain('dose_logs');
     const s = setup();
