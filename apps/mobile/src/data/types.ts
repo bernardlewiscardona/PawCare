@@ -1,4 +1,5 @@
 import type {
+  CareDueGroup,
   DoseLogStatus,
   PrescriptionLifecycle,
   ScheduleMode,
@@ -339,3 +340,53 @@ export type SourceCheck =
       doseOccurrenceId: string;
     }
   | { available: false };
+
+/** A row of the Care Due list (VC-04). Never stored: built from vaccine due dates and doses. */
+export type CareDueItem =
+  | {
+      kind: 'VACCINE_DUE';
+      /** The due item's ID. */
+      id: string;
+      group: CareDueGroup;
+      petId: string;
+      petName: string;
+      /** The vaccination that set the due date. */
+      vaccinationId: string;
+      vaccineName: string;
+      /** Date only, `YYYY-MM-DD`. */
+      dueOn: string;
+    }
+  | {
+      /** A dose later today that hasn't reached its time. */
+      kind: 'DOSE';
+      /** The dose's ID, for `doses.log`. */
+      id: string;
+      group: 'TODAY';
+      petId: string;
+      petName: string;
+      prescriptionId: string;
+      medicationName: string;
+      scheduledAt: string;
+      /** The prescription's zone, for display. */
+      timeZone: string;
+    }
+  | {
+      /** Every overdue, unlogged dose of one prescription. */
+      kind: 'OVERDUE_DOSES';
+      /** The prescription's ID. */
+      id: string;
+      group: 'OVERDUE';
+      petId: string;
+      petName: string;
+      prescriptionId: string;
+      medicationName: string;
+      /** At least 1. */
+      count: number;
+      oldestScheduledAt: string;
+      timeZone: string;
+    };
+
+export interface CareDuePage {
+  data: CareDueItem[];
+  nextCursor: string | null;
+}
