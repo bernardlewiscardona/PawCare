@@ -12,6 +12,7 @@ interface DoseRow {
   scheduled_at_utc: string;
   schedule_version: number;
   invalidated_at: string | null;
+  logged: number;
 }
 
 /**
@@ -85,25 +86,17 @@ export async function generateDoses(
     const desired = rx ? desiredInstants(rx, nowIso, until) : [];
     const wanted = new Set(desired);
     const rows = await c.all<DoseRow>(
-      `SELECT id, scheduled_at_utc, schedule_version, invalidated_at FROM dose_occurrences
-        WHERE owner_id = ? AND prescription_id = ? AND scheduled_at_utc > ?`,
+      `SELECT d.id, d.scheduled_at_utc, d.schedule_version, d.invalidated_at,
+              l.id IS NOT NULL AS logged
+         FROM dose_occurrences d
+         LEFT JOIN dose_logs l ON l.owner_id = d.owner_id AND l.dose_occurrence_id = d.id
+        WHERE d.owner_id = ? AND d.prescription_id = ? AND d.scheduled_at_utc > ?`,
       [ownerId, id, nowIso],
     );
 
     // A logged dose is the owner's record of what happened: never invalidated here.
-    const logged = new Set(
-      (
-        await c.all<{ id: string }>(
-          `SELECT d.id FROM dose_occurrences d
-             JOIN dose_logs l ON l.owner_id = d.owner_id AND l.dose_occurrence_id = d.id
-            WHERE d.owner_id = ? AND d.prescription_id = ? AND d.scheduled_at_utc > ?`,
-          [ownerId, id, nowIso],
-        )
-      ).map((r) => r.id),
-    );
-
     for (const row of rows) {
-      if (row.invalidated_at !== null || logged.has(row.id)) continue;
+      if (row.invalidated_at !== null || row.logged === 1) continue;
       if (row.schedule_version === version && wanted.has(row.scheduled_at_utc)) continue;
       await c.run('UPDATE dose_occurrences SET invalidated_at = ? WHERE owner_id = ? AND id = ?', [
         nowIso,
