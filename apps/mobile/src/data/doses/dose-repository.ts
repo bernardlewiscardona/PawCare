@@ -91,6 +91,8 @@ function doseAction(row: DoseRow, now: Date): DoseAction {
   }
   if (row.record_status !== 'ACTIVE') return 'VOIDED';
   // A logged dose can always be corrected, even if a Stop dated before it left it behind.
+  // Stop invalidates these doses in the same write, so normally they are NOT_FOUND first;
+  // this is a defensive check.
   if (row.log_id === null && row.stopped_at !== null && row.scheduled_at_utc >= row.stopped_at) {
     return 'AFTER_STOP';
   }
@@ -207,7 +209,8 @@ export function createDoseRepository(
 
     async log(rawInput) {
       const input = parseLogDoseInput(rawInput);
-      const note = input.note === undefined ? undefined : checkNote(input.note);
+      // A blank note normalizes to null and counts as no note sent.
+      const note = input.note === undefined ? undefined : (checkNote(input.note) ?? undefined);
       return db.write(['dose_logs', 'change_log'], async (c) => {
         const now = deps.now();
         const row = actionable(await readDose(c, ownerId, input.doseId), now);

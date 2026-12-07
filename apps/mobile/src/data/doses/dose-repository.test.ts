@@ -119,6 +119,22 @@ describe('doses.log', () => {
     expect((await doses.get(b)).log).toBeNull();
   });
 
+  it('lists only "status" in the change log for a blank note', async () => {
+    const { rx, doses, idOf, changes } = await setup();
+    await rx();
+    await doses.log({ doseId: await idOf(EARLIER_TODAY), status: 'TAKEN', note: '   ' });
+    expect(JSON.parse((await changes())[0]!.fields)).toEqual(['status']);
+  });
+
+  it('treats a blank note on a repeated tap as no note sent', async () => {
+    const { rx, doses, idOf, changes } = await setup();
+    await rx();
+    const id = await idOf(EARLIER_TODAY);
+    const first = await doses.log({ doseId: id, status: 'TAKEN', note: 'ok' });
+    expect(await doses.log({ doseId: id, status: 'TAKEN', note: '   ' })).toEqual(first);
+    expect(await changes()).toHaveLength(1);
+  });
+
   it('is idempotent for the same status, and conflicts on anything else', async () => {
     const { rx, doses, idOf, changes, failure } = await setup();
     await rx();

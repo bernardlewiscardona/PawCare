@@ -226,6 +226,17 @@ describe('checkStopTime', () => {
           "This time doesn't exist on that date because the clocks changed. Choose another time.",
       });
     });
+    it('says a repeated time is in the future before asking which of two', () => {
+      const early = new Date('2026-11-01T05:00:00Z');
+      expect(
+        checkStopTime(
+          { date: '2026-11-01', time: '01:30' },
+          'America/New_York',
+          '2026-03-01',
+          early,
+        ),
+      ).toEqual({ error: "The stop time can't be in the future." });
+    });
     it('asks which of two times, then takes the choice', () => {
       expect(check({ date: '2026-11-01', time: '01:30' })).toEqual({
         error: 'This time happens twice on that date. Choose the earlier or the later one.',

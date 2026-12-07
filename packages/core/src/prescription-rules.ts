@@ -107,6 +107,9 @@ export function checkStopTime(
   }
   let instant = resolved.instant;
   if (resolved.adjustment === 'repeated') {
+    // Even the earlier of the two times is ahead: no choice can make it valid.
+    if (Date.parse(instant) > now.getTime())
+      return { error: "The stop time can't be in the future." };
     if (!at.repeated) {
       return {
         error: 'This time happens twice on that date. Choose the earlier or the later one.',
