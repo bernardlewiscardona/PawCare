@@ -24,6 +24,7 @@ export {
   normalizeMedicalTitle,
   normalizeProviderName,
 } from './medical-rules.js';
+export { normalizeVoidReason } from './void-rules.js';
 export {
   APPOINTMENT_LEAD_MINUTES,
   DEFAULT_APPOINTMENT_LEAD_MINUTES,
