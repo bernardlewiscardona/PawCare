@@ -10,6 +10,7 @@ export type {
   MedicalEvent,
   MedicalEventType,
   CreateMedicalEventInput,
+  UpdateMedicalEventInput,
   MedicalEventPage,
   Vaccination,
   CreateVaccinationInput,

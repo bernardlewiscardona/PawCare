@@ -75,3 +75,33 @@ export function beforeBirthWarning(pet: ActivePet, date: string): string | null 
     ? `This date is before ${pet.name}'s birth date. Save anyway?`
     : null;
 }
+
+/** A care record that can still be corrected or voided: its pet is active (MR-04). */
+export interface EditableCareRecord {
+  id: string;
+  pet_id: string;
+  status: 'ACTIVE' | 'VOIDED';
+  version: number;
+  occurrence_date: string;
+}
+
+/**
+ * The owner's record of this kind whose pet is active, or `undefined` for a malformed, unknown or
+ * another owner's ID, or a record of an archived pet (its history is read-only). Voided records are
+ * returned: the caller answers them with `CONFLICT`.
+ */
+export async function readEditableCareRecord(
+  c: SqlConnection,
+  ownerId: string,
+  id: string,
+  kind: 'MEDICAL' | 'VACCINE' | 'PRESCRIPTION',
+): Promise<EditableCareRecord | undefined> {
+  if (!UUID.test(id)) return undefined;
+  return c.get<EditableCareRecord>(
+    `SELECT r.id, r.pet_id, r.status, r.version, r.occurrence_date
+     FROM care_records r
+     JOIN pets p ON p.owner_id = r.owner_id AND p.id = r.pet_id
+     WHERE r.owner_id = ? AND r.id = ? AND r.kind = ? AND p.archived_at IS NULL`,
+    [ownerId, id, kind],
+  );
+}

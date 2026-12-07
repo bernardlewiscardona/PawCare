@@ -109,6 +109,20 @@ export interface CreateMedicalEventInput {
   confirmBeforeBirth?: boolean;
 }
 
+/** MR-04: a field not sent keeps its value; `null` clears `notes` or `providerName`. */
+export interface UpdateMedicalEventInput {
+  id: string;
+  /** The version you last read; a stale one is `CONFLICT`. */
+  version: number;
+  eventType?: MedicalEventType;
+  title?: string;
+  occurrenceDate?: string;
+  notes?: string | null;
+  providerName?: string | null;
+  /** Set after the owner confirms a new date before the pet's birth date. */
+  confirmBeforeBirth?: boolean;
+}
+
 export interface MedicalEventPage {
   data: MedicalEvent[];
   nextCursor: string | null;

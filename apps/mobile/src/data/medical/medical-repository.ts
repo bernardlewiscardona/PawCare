@@ -5,26 +5,41 @@ import {
   normalizeMedicalTitle,
   normalizeProviderName,
   type FieldErrors,
+  type RuleError,
 } from '@pawcare/core';
 import { recordChange } from '../change-log';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
-import { confirmationRequired, notFound, validationFailed } from '../errors';
+import { confirmationRequired, conflict, notFound, validationFailed } from '../errors';
 import {
   beforeBirthWarning,
   insertCareRecord,
   ownerToday,
   readActivePet,
+  readEditableCareRecord,
   readOwnedPetId,
+  type EditableCareRecord,
 } from '../care-records/care-record';
 import { UUID, badCursor, parsePageQuery } from '../paging';
 import type { SqlConnection } from '../sql';
-import type { CreateMedicalEventInput, MedicalEvent, MedicalEventPage } from '../types';
-import { parseCreateMedicalEventInput } from './medical-input';
+import type {
+  CreateMedicalEventInput,
+  MedicalEvent,
+  MedicalEventPage,
+  UpdateMedicalEventInput,
+} from '../types';
+import { parseCreateMedicalEventInput, parseUpdateMedicalEventInput } from './medical-input';
 
 export interface MedicalRepository {
   /** Records an owner-entered medical event: parent, subtype and change log in one write. */
   create(input: CreateMedicalEventInput): Promise<MedicalEvent>;
+  /**
+   * Corrects an ACTIVE event (MR-04). A field not sent keeps its value; `null` clears notes or
+   * provider. Errors in order: shape → `NOT_FOUND` (also for an archived pet's record) → voided or
+   * stale `version` → `CONFLICT` with `details.current` → field rules → `CONFIRMATION_REQUIRED`.
+   * The date rules run only when the date changes. Nothing changed → the record as it is.
+   */
+  update(input: UpdateMedicalEventInput): Promise<MedicalEvent>;
   /** Any status, archived pets included. Unknown or another owner's → `NOT_FOUND`. */
   get(id: string): Promise<MedicalEvent>;
   /**
@@ -76,6 +91,10 @@ function toMedicalEvent(row: MedicalRow): MedicalEvent {
   };
 }
 
+const CONFLICT_MESSAGE =
+  'This medical event was changed elsewhere. Review the latest version and try again.';
+const VOIDED_MESSAGE = "This medical event was voided and can't be changed.";
+
 interface MedicalFields {
   title: string;
   occurrenceDate: string;
@@ -120,11 +139,82 @@ function normalizeMedical(dto: CreateMedicalEventInput, today: string): MedicalF
   return fields;
 }
 
+type MedicalField = 'eventType' | 'title' | 'occurrenceDate' | 'notes' | 'providerName';
+
+/** The merged values and the changed field names (in this order, for the change log). */
+interface MedicalChanges {
+  next: Pick<MedicalEvent, MedicalField>;
+  fields: MedicalField[];
+}
+
+/**
+ * Merges an update into the current event: a field counts as changed only when its normalized
+ * value differs. The date rule runs only for a changed date (`today` is read lazily). Throws one
+ * VALIDATION_FAILED listing every failure.
+ */
+async function mergeMedicalUpdate(
+  current: MedicalEvent,
+  dto: UpdateMedicalEventInput,
+  today: () => Promise<string>,
+): Promise<MedicalChanges> {
+  const errors: FieldErrors = {};
+  const next: Pick<MedicalEvent, MedicalField> = {
+    eventType: current.eventType,
+    title: current.title,
+    occurrenceDate: current.occurrenceDate,
+    notes: current.notes,
+    providerName: current.providerName,
+  };
+  const apply = <K extends MedicalField>(field: K, result: MedicalEvent[K] | RuleError) => {
+    if (isRuleError(result)) errors[field] = [result.error];
+    else next[field] = result;
+  };
+  if (dto.eventType !== undefined) next.eventType = dto.eventType;
+  if (dto.title !== undefined) apply('title', normalizeMedicalTitle(dto.title));
+  if (dto.occurrenceDate !== undefined && dto.occurrenceDate !== current.occurrenceDate) {
+    apply('occurrenceDate', checkMedicalEventDate(dto.occurrenceDate, await today()));
+  }
+  if (dto.notes !== undefined) {
+    apply('notes', dto.notes === null ? null : normalizeMedicalNotes(dto.notes));
+  }
+  if (dto.providerName !== undefined) {
+    apply(
+      'providerName',
+      dto.providerName === null ? null : normalizeProviderName(dto.providerName),
+    );
+  }
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  const order: MedicalField[] = ['eventType', 'title', 'occurrenceDate', 'notes', 'providerName'];
+  return { next, fields: order.filter((field) => next[field] !== current[field]) };
+}
+
 export function createMedicalRepository(
   db: Database,
   deps: DataDeps,
   ownerId: string,
 ): MedicalRepository {
+  const readEvent = async (c: SqlConnection, id: string): Promise<MedicalEvent> => {
+    const row = await c.get<MedicalRow>(`${SELECT_MEDICAL} WHERE r.owner_id = ? AND r.id = ?`, [
+      ownerId,
+      id,
+    ]);
+    return toMedicalEvent(row!);
+  };
+
+  /** The editable record and its event, after the NOT_FOUND and CONFLICT checks shared by MR-04. */
+  const readForChange = async (
+    c: SqlConnection,
+    id: string,
+    version: number,
+  ): Promise<{ record: EditableCareRecord; current: MedicalEvent }> => {
+    const record = await readEditableCareRecord(c, ownerId, id, 'MEDICAL');
+    if (!record) throw notFound();
+    const current = await readEvent(c, record.id);
+    if (record.status === 'VOIDED') throw conflict(VOIDED_MESSAGE, current);
+    if (record.version !== version) throw conflict(CONFLICT_MESSAGE, current);
+    return { record, current };
+  };
+
   return {
     async create(rawInput) {
       const dto = parseCreateMedicalEventInput(rawInput);
@@ -173,6 +263,46 @@ export function createMedicalRepository(
           id,
         ]);
         return toMedicalEvent(row!);
+      });
+    },
+
+    async update(rawInput) {
+      const dto = parseUpdateMedicalEventInput(rawInput);
+      return db.write(['care_records', 'medical_events', 'change_log'], async (c) => {
+        const { record, current } = await readForChange(c, dto.id, dto.version);
+        const { next, fields } = await mergeMedicalUpdate(current, dto, () =>
+          ownerToday(c, ownerId, deps),
+        );
+        if (fields.includes('occurrenceDate')) {
+          const pet = (await readActivePet(c, ownerId, record.pet_id))!;
+          const warning = beforeBirthWarning(pet, next.occurrenceDate);
+          if (warning !== null && dto.confirmBeforeBirth !== true) {
+            throw confirmationRequired({ occurrenceDate: [warning] });
+          }
+        }
+        if (fields.length === 0) return current;
+
+        const at = deps.now().toISOString();
+        const { changes } = await c.run(
+          `UPDATE care_records SET occurrence_date = ?, version = version + 1, updated_at = ?
+           WHERE owner_id = ? AND id = ? AND version = ? AND status = 'ACTIVE'`,
+          [next.occurrenceDate, at, ownerId, record.id, dto.version],
+        );
+        if (changes === 0) throw conflict(CONFLICT_MESSAGE, current);
+        await c.run(
+          `UPDATE medical_events SET event_type = ?, title = ?, notes = ?, provider_name = ?
+           WHERE owner_id = ? AND record_id = ?`,
+          [next.eventType, next.title, next.notes, next.providerName, ownerId, record.id],
+        );
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'care_record',
+          entityId: record.id,
+          entityVersion: record.version + 1,
+          action: 'medical_event.updated',
+          fields,
+        });
+        return readEvent(c, record.id);
       });
     },
 
