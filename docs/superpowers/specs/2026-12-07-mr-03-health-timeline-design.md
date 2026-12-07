@@ -111,8 +111,10 @@ interface TimelineRepository {
 
 ### What the timeline lists (`timeline.list`)
 
-- **Pet:** `petId` is required and checked first, so a bad `petId` is `NOT_FOUND` whatever else
-  is wrong with the query (shape errors aside). The owner's pet, archived included (history stays readable, as in
+- **Pet:** `petId` is required. Errors come in this order: the query's own fields
+  (`VALIDATION_FAILED`, every failure together), then the pet (`NOT_FOUND`), then the cursor, so a
+  bad `petId` is `NOT_FOUND` before a cursor that names no record (amended 7 Dec 2026 to match the
+  plan and the other repositories). The owner's pet, archived included (history stays readable, as in
   the per-kind lists). A malformed, unknown or another owner's `petId` is `NOT_FOUND`.
 - **Kinds:** `MEDICAL`, `VACCINE` and `PRESCRIPTION` care records of that pet. `kind` narrows to
   one.
