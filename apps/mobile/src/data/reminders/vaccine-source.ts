@@ -36,8 +36,7 @@ export const vaccineSource: SourceAdapter = {
         lateTrigger = localDate(zone, new Date(next)) > row.due_on ? now.toISOString() : next;
       }
       return {
-        careRecordId: row.record_id,
-        kind: 'VACCINE',
+        source: { kind: 'VACCINE', id: row.record_id },
         occurrenceKey: `vaccine-due:${row.id}:${row.due_on}`,
         plannedTrigger: planned.instant,
         lateTrigger,

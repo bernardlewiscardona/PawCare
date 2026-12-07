@@ -360,6 +360,8 @@ export type SourceCheck =
       recordId: string;
       doseOccurrenceId: string;
     }
+  /** RM-03: a custom reminder that is still on, for an active pet. */
+  | { available: true; kind: 'CUSTOM'; petId: string; customReminderId: string }
   | { available: false };
 
 /** A row of the Care Due list (VC-04). Never stored: built from vaccine due dates and doses. */

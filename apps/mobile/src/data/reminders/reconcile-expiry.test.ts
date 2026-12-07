@@ -26,8 +26,7 @@ async function setup() {
     kind: 'PRESCRIPTION',
     desired: async () => [
       {
-        careRecordId: rx.id,
-        kind: 'PRESCRIPTION',
+        source: { kind: 'PRESCRIPTION', id: rx.id },
         occurrenceKey: `dose:${DOSE_ID}`,
         plannedTrigger: T,
         lateTrigger: null,
@@ -129,8 +128,7 @@ describe('reconcile: dose fields and expiry', () => {
       kind: 'VACCINE',
       desired: async () => [
         {
-          careRecordId: v.id,
-          kind: 'VACCINE',
+          source: { kind: 'VACCINE', id: v.id },
           occurrenceKey: 'vaccine-due:x:2026-12-10',
           plannedTrigger: T,
           lateTrigger: null,

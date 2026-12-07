@@ -1,7 +1,16 @@
 import type { SqlConnection } from '../sql';
 import type { ReminderPreferences } from '../types';
 
-export type ReminderKind = 'VACCINE' | 'PRESCRIPTION';
+export type ReminderKind = 'VACCINE' | 'PRESCRIPTION' | 'CUSTOM';
+
+/**
+ * What a schedule belongs to: a care record (`care_record_id` + `care_record_kind`) or, for
+ * `CUSTOM`, a custom reminder (`custom_reminder_id`).
+ */
+export interface SourceRef {
+  kind: ReminderKind;
+  id: string;
+}
 
 export interface SourceContext {
   ownerId: string;
@@ -13,8 +22,7 @@ export interface SourceContext {
 
 /** One reminder a source wants to exist, before it is compared with what is stored. */
 export interface DesiredOccurrence {
-  careRecordId: string;
-  kind: ReminderKind;
+  source: SourceRef;
   occurrenceKey: string;
   /** ISO UTC. */
   plannedTrigger: string;
@@ -24,7 +32,8 @@ export interface DesiredOccurrence {
   doseOccurrenceId?: string;
   /**
    * ISO UTC after which a passed trigger is never shown, handed to the OS or not (a dose's next
-   * dose; RM-02: "never send a dose reminder after the next dose is due"). None: no limit.
+   * dose, RM-02: "never send a dose reminder after the next dose is due"; a daily custom
+   * reminder's next day). None: no limit.
    */
   expiresAt?: string | null;
 }
