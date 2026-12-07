@@ -57,6 +57,7 @@ export type {
 export { createUuidV7 } from './uuidv7.js';
 export {
   addDays,
+  localClockTime,
   nextDeliveryAt,
   nextLocalMidnight,
   observesDst,
