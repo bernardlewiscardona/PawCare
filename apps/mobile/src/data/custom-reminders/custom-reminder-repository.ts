@@ -560,3 +560,38 @@ export function createCustomReminderRepository(
     },
   };
 }
+
+/**
+ * RM-03: when the owner's zone changes, every custom reminder (archived pets' included) takes the
+ * new zone. The wall time stays as entered and the next pass moves the alerts. `version` and
+ * `updated_at` don't change: this is not an owner edit. The eager move matters because `update`
+ * judges a changed start in the reminder's own `time_zone`. Runs inside the caller's write, which
+ * must include `'custom_reminders'` and `'change_log'`.
+ */
+export async function followOwnerZoneForCustomReminders(
+  c: SqlConnection,
+  deps: DataDeps,
+  ownerId: string,
+  timeZone: string,
+): Promise<void> {
+  const moving = await c.all<{ id: string; version: number }>(
+    `SELECT id, version FROM custom_reminders
+     WHERE owner_id = ? AND time_zone <> ? ORDER BY id`,
+    [ownerId, timeZone],
+  );
+  for (const row of moving) {
+    await c.run('UPDATE custom_reminders SET time_zone = ? WHERE owner_id = ? AND id = ?', [
+      timeZone,
+      ownerId,
+      row.id,
+    ]);
+    await recordChange(c, deps, {
+      ownerId,
+      entityType: 'custom_reminder',
+      entityId: row.id,
+      entityVersion: row.version,
+      action: 'custom_reminder.zone_followed',
+      fields: ['timeZone'],
+    });
+  }
+}

@@ -21,7 +21,7 @@ describe('reminderPreferences.previewTimeZoneChange', () => {
       dateOnlyDeliveryTime: '09:00',
       nextDateOnlyDelivery: { instant: '2026-12-03T08:00:00.000Z', adjustment: 'none' },
       observesDst: true,
-      moves: ['date-only', 'medication-following-zone'],
+      moves: ['date-only', 'medication-following-zone', 'custom'],
       stays: ['appointments', 'medication-fixed-zone'],
     });
   });

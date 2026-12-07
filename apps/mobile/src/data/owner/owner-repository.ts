@@ -12,6 +12,7 @@ import type { DataDeps } from '../deps';
 import { conflict, notFound, validationFailed } from '../errors';
 import type { SqlConnection } from '../sql';
 import type { OwnerProfile, UpdateOwnerInput } from '../types';
+import { followOwnerZoneForCustomReminders } from '../custom-reminders/custom-reminder-repository';
 import { followOwnerZone } from '../prescriptions/prescription-repository';
 import { parseUpdateOwnerInput } from './owner-input';
 
@@ -117,7 +118,7 @@ export function createOwnerRepository(db: Database, deps: DataDeps): OwnerReposi
       const input = parseUpdateOwnerInput(rawInput);
       const changes = normalizeChanges(input);
 
-      return db.write(['owners', 'prescriptions', 'change_log'], async (c) => {
+      return db.write(['owners', 'prescriptions', 'custom_reminders', 'change_log'], async (c) => {
         const current = await readRow(c);
         if (!current) throw notFound();
         const setupRequired = current.profile_completed_at === null;
@@ -168,6 +169,7 @@ export function createOwnerRepository(db: Database, deps: DataDeps): OwnerReposi
         });
         if (changedFields.includes('timeZone')) {
           await followOwnerZone(c, deps, current.id, updated.time_zone);
+          await followOwnerZoneForCustomReminders(c, deps, current.id, updated.time_zone);
         }
         return toProfile(updated);
       });

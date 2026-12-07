@@ -337,7 +337,7 @@ export interface TimeZoneChangePreview {
   nextDateOnlyDelivery: { instant: string; adjustment: 'none' | 'shifted' | 'repeated' };
   /** The new zone has clock changes this year, so the daylight-saving rules apply. */
   observesDst: boolean;
-  moves: ('date-only' | 'medication-following-zone')[];
+  moves: ('date-only' | 'medication-following-zone' | 'custom')[];
   stays: ('appointments' | 'medication-fixed-zone')[];
 }
 
