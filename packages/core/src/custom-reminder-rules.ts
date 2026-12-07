@@ -45,9 +45,9 @@ export function checkReminderStart(
   let instant = resolved.instant;
   let repeatedTime: RepeatedChoice | null = null;
   if (resolved.adjustment === 'repeated') {
-    // Even the earlier of the two times is past: no choice can make it valid.
-    if (Date.parse(instant) <= now.getTime()) return future;
+    // With no choice, only "future" if even the later of the two is past.
     if (!at.repeated) {
+      if (Date.parse(resolved.later!) <= now.getTime()) return future;
       return {
         error: 'This time happens twice on that date. Choose the earlier or the later one.',
       };

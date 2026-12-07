@@ -117,6 +117,24 @@ describe('checkReminderStart', () => {
   });
 });
 
+describe('checkReminderStart between the two instants', () => {
+  // New York 2026-11-01 01:30 is 05:30Z (earlier) and 06:30Z (later); now is between them.
+  const now = new Date('2026-11-01T05:45:00Z');
+  const at = { date: '2026-11-01', time: '01:30' };
+  it('accepts LATER', () => {
+    expect(checkReminderStart({ ...at, repeated: 'LATER' }, NY, now)).toEqual({
+      instant: '2026-11-01T06:30:00.000Z',
+      repeatedTime: 'LATER',
+    });
+  });
+  it('refuses EARLIER as past', () => {
+    expect(checkReminderStart({ ...at, repeated: 'EARLIER' }, NY, now)).toEqual(FUTURE_ERROR);
+  });
+  it('asks to choose when no choice is made', () => {
+    expect(checkReminderStart(at, NY, now)).toEqual(TWICE_ERROR);
+  });
+});
+
 describe('customTriggers', () => {
   it('lists a daily run to its end date', () => {
     const t = customTriggers(
