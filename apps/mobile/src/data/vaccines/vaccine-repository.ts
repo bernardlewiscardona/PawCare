@@ -21,7 +21,7 @@ import type { DataDeps } from '../deps';
 import { confirmationRequired, notFound, validationFailed } from '../errors';
 import { UUID, badCursor, parsePageQuery } from '../paging';
 import type { SqlConnection } from '../sql';
-import type { CreateVaccinationInput, Vaccination, VaccinationPage } from '../types';
+import type { CreateVaccinationInput, OpenDueItem, Vaccination, VaccinationPage } from '../types';
 import { parseCreateVaccinationInput } from './vaccine-input';
 
 export interface VaccineRepository {
@@ -31,6 +31,11 @@ export interface VaccineRepository {
   get(id: string): Promise<Vaccination>;
   /** A pet's ACTIVE vaccinations, newest administration first, ID as tiebreak; archived pets too. */
   listForPet(petId: string, query?: { limit?: number; cursor?: string }): Promise<VaccinationPage>;
+  /**
+   * Open due dates of a pet's ACTIVE vaccinations, by due date then ID; archived pets too. Unknown
+   * or another owner's pet → `NOT_FOUND`.
+   */
+  listOpenDueItems(petId: string): Promise<OpenDueItem[]>;
 }
 
 interface VaccinationRow {
@@ -49,15 +54,21 @@ interface VaccinationRow {
   batch_label: string | null;
   due_id: string | null;
   due_on: string | null;
+  fulfilled_by: string | null;
+  fulfills_id: string | null;
+  fulfills_source: string | null;
+  fulfills_due_on: string | null;
 }
 
 const SELECT_VACCINATION = `
   SELECT r.id, r.pet_id, r.status, r.provenance, r.void_reason, r.voided_at, r.version,
          r.created_at, r.updated_at, v.vaccine_name, v.administered_on, v.provider_name,
-         v.batch_label, d.id AS due_id, d.due_on
+         v.batch_label, d.id AS due_id, d.due_on, d.fulfilled_by_vaccination_id AS fulfilled_by,
+         f.id AS fulfills_id, f.vaccination_id AS fulfills_source, f.due_on AS fulfills_due_on
   FROM care_records r
   JOIN vaccinations v ON v.owner_id = r.owner_id AND v.record_id = r.id
-  LEFT JOIN vaccine_due_items d ON d.owner_id = v.owner_id AND d.vaccination_id = v.record_id`;
+  LEFT JOIN vaccine_due_items d ON d.owner_id = v.owner_id AND d.vaccination_id = v.record_id
+  LEFT JOIN vaccine_due_items f ON f.owner_id = v.owner_id AND f.fulfilled_by_vaccination_id = v.record_id`;
 
 /** `today` is the owner's local date: a due date before it is Overdue (derived, never stored). */
 function toVaccination(row: VaccinationRow, today: string): Vaccination {
@@ -71,7 +82,20 @@ function toVaccination(row: VaccinationRow, today: string): Vaccination {
     nextDue:
       row.due_id === null || row.due_on === null
         ? null
-        : { id: row.due_id, dueOn: row.due_on, overdue: row.due_on < today },
+        : {
+            id: row.due_id,
+            dueOn: row.due_on,
+            overdue: row.fulfilled_by === null && row.due_on < today,
+            fulfilledByVaccinationId: row.fulfilled_by,
+          },
+    fulfills:
+      row.fulfills_id === null || row.fulfills_source === null || row.fulfills_due_on === null
+        ? null
+        : {
+            dueItemId: row.fulfills_id,
+            vaccinationId: row.fulfills_source,
+            dueOn: row.fulfills_due_on,
+          },
     status: row.status,
     provenance: row.provenance,
     voidReason: row.void_reason,
@@ -121,6 +145,43 @@ function normalizeVaccination(dto: CreateVaccinationInput, today: string): Vacci
   };
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return fields;
+}
+
+const ALREADY_CLOSED = 'This due date is already closed. Choose another one.';
+const NOT_BEFORE = 'Choose a due date from a vaccine given on or before this one.';
+
+/**
+ * The due item a new vaccination closes. Another pet's, another owner's, unknown, or one whose
+ * source record isn't ACTIVE → `NOT_FOUND`; already closed, or its source given after the new
+ * administration → `VALIDATION_FAILED` on `fulfillsDueItemId`.
+ */
+async function checkFulfilledItem(
+  c: SqlConnection,
+  ownerId: string,
+  petId: string,
+  itemId: string,
+  administeredOn: string,
+): Promise<{ sourceId: string; sourceVersion: number }> {
+  const item = await c.get<{
+    fulfilled_by: string | null;
+    source_id: string;
+    source_version: number;
+    source_administered_on: string;
+  }>(
+    `SELECT d.fulfilled_by_vaccination_id AS fulfilled_by, d.vaccination_id AS source_id,
+            r.version AS source_version, v.administered_on AS source_administered_on
+     FROM vaccine_due_items d
+     JOIN vaccinations v ON v.owner_id = d.owner_id AND v.record_id = d.vaccination_id
+     JOIN care_records r ON r.owner_id = v.owner_id AND r.id = v.record_id
+     WHERE d.owner_id = ? AND d.pet_id = ? AND d.id = ? AND r.status = 'ACTIVE'`,
+    [ownerId, petId, itemId],
+  );
+  if (!item) throw notFound();
+  if (item.fulfilled_by !== null) throw validationFailed({ fulfillsDueItemId: [ALREADY_CLOSED] });
+  if (item.source_administered_on > administeredOn) {
+    throw validationFailed({ fulfillsDueItemId: [NOT_BEFORE] });
+  }
+  return { sourceId: item.source_id, sourceVersion: item.source_version };
 }
 
 /**
@@ -177,6 +238,16 @@ export function createVaccineRepository(
           if (!pet) throw notFound();
           const today = await ownerToday(c, ownerId, deps);
           const input = normalizeVaccination(dto, today);
+          const closing =
+            dto.fulfillsDueItemId === undefined
+              ? undefined
+              : await checkFulfilledItem(
+                  c,
+                  ownerId,
+                  pet.id,
+                  dto.fulfillsDueItemId,
+                  input.administeredOn,
+                );
           await checkWarnings(c, ownerId, pet, input, dto);
 
           const id = deps.newId();
@@ -209,6 +280,14 @@ export function createVaccineRepository(
               [deps.newId(), ownerId, pet.id, id, input.nextDueOn, at, at],
             );
           }
+          if (closing !== undefined) {
+            await c.run(
+              `UPDATE vaccine_due_items
+               SET fulfilled_by_vaccination_id = ?, version = version + 1, updated_at = ?
+               WHERE owner_id = ? AND id = ?`,
+              [id, at, ownerId, dto.fulfillsDueItemId!],
+            );
+          }
           await recordChange(c, deps, {
             ownerId,
             entityType: 'care_record',
@@ -222,8 +301,19 @@ export function createVaccineRepository(
               ...(input.providerName === null ? [] : ['providerName']),
               ...(input.batchLabel === null ? [] : ['batchLabel']),
               ...(input.nextDueOn === null ? [] : ['nextDueOn']),
+              ...(closing === undefined ? [] : ['fulfillsDueItemId']),
             ],
           });
+          if (closing !== undefined) {
+            await recordChange(c, deps, {
+              ownerId,
+              entityType: 'care_record',
+              entityId: closing.sourceId,
+              entityVersion: closing.sourceVersion,
+              action: 'vaccination.due_fulfilled',
+              fields: ['nextDue'],
+            });
+          }
           return toVaccination((await readVaccination(c, ownerId, id))!, today);
         },
       );
@@ -265,6 +355,38 @@ export function createVaccineRepository(
           data: page.map((row) => toVaccination(row, today)),
           nextCursor: rows.length > limit ? page[page.length - 1].id : null,
         };
+      });
+    },
+
+    async listOpenDueItems(petId) {
+      return db.read(async (c) => {
+        const ownedPetId = await readOwnedPetId(c, ownerId, petId);
+        if (ownedPetId === undefined) throw notFound();
+        const today = await ownerToday(c, ownerId, deps);
+        const rows = await c.all<{
+          id: string;
+          vaccination_id: string;
+          vaccine_name: string;
+          administered_on: string;
+          due_on: string;
+        }>(
+          `SELECT d.id, d.vaccination_id, v.vaccine_name, v.administered_on, d.due_on
+           FROM vaccine_due_items d
+           JOIN vaccinations v ON v.owner_id = d.owner_id AND v.record_id = d.vaccination_id
+           JOIN care_records r ON r.owner_id = v.owner_id AND r.id = v.record_id
+           WHERE d.owner_id = ? AND d.pet_id = ? AND d.fulfilled_by_vaccination_id IS NULL
+             AND r.status = 'ACTIVE'
+           ORDER BY d.due_on, d.id`,
+          [ownerId, ownedPetId],
+        );
+        return rows.map((row) => ({
+          id: row.id,
+          vaccinationId: row.vaccination_id,
+          vaccineName: row.vaccine_name,
+          administeredOn: row.administered_on,
+          dueOn: row.due_on,
+          overdue: row.due_on < today,
+        }));
       });
     },
 

@@ -1,5 +1,6 @@
 import type { FieldErrors } from '@pawcare/core';
 import { validationFailed } from '../errors';
+import { UUID } from '../paging';
 import { INVALID, REQUIRED, asRecord, rejectUnknown } from '../shape';
 import type { CreateVaccinationInput } from '../types';
 
@@ -10,6 +11,7 @@ const ALLOWED = [
   'providerName',
   'batchLabel',
   'nextDueOn',
+  'fulfillsDueItemId',
   'confirmSimilar',
   'confirmBeforeBirth',
 ] as const;
@@ -26,6 +28,12 @@ export function parseCreateVaccinationInput(input: unknown): CreateVaccinationIn
   }
   for (const field of ['providerName', 'batchLabel', 'nextDueOn']) {
     if (record[field] !== undefined && typeof record[field] !== 'string') errors[field] = [INVALID];
+  }
+  if (
+    record.fulfillsDueItemId !== undefined &&
+    !(typeof record.fulfillsDueItemId === 'string' && UUID.test(record.fulfillsDueItemId))
+  ) {
+    errors.fulfillsDueItemId = [INVALID];
   }
   for (const field of ['confirmSimilar', 'confirmBeforeBirth']) {
     if (record[field] !== undefined && typeof record[field] !== 'boolean')
