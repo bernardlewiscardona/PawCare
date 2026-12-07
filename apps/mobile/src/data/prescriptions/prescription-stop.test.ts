@@ -332,6 +332,39 @@ describe('prescriptions.stop: afterwards', () => {
     expect(await stopper().hasDailySchedule()).toBe(false);
   });
 
+  it('after a stop, a notification for an invalidated dose is unavailable and a pre-stop one opens', async () => {
+    const { seeded, stopper, reminders, db, doses } = await setup();
+    const p = await seeded();
+    // The 08:00 dose of 4 Dec is due (its reminder available); the 20:00 one is still ahead.
+    await reminders('2026-12-04T01:00:00.000Z').reconcile();
+    await stopper().stop({
+      id: p.id,
+      version: p.version,
+      at: { date: '2026-12-04', time: '14:00' },
+    });
+    await reminders(NOW).reconcile();
+    const all = await doses();
+    const earlier = all.find((d) => d.scheduled_at_utc === '2026-12-04T00:00:00.000Z')!;
+    const later = all.find((d) => d.scheduled_at_utc === '2026-12-04T12:00:00.000Z')!;
+    const occurrenceOf = async (doseId: string) =>
+      (
+        await db.read((c) =>
+          c.all<{ id: string; state: string }>(
+            'SELECT id, state FROM reminder_occurrences WHERE dose_occurrence_id = ?',
+            [doseId],
+          ),
+        )
+      )[0]!;
+    const laterRow = await occurrenceOf(later.id);
+    const earlierRow = await occurrenceOf(earlier.id);
+    expect(laterRow).toBeDefined();
+    expect(await reminders(NOW).checkSource(laterRow.id)).toMatchObject({ available: false });
+    expect(await reminders(NOW).checkSource(earlierRow.id)).toMatchObject({
+      available: true,
+      doseOccurrenceId: earlier.id,
+    });
+  });
+
   it('lists a stopped prescription with stoppedAt and STOPPED', async () => {
     const { seeded, stopper, pet } = await setup();
     const p = await seeded();

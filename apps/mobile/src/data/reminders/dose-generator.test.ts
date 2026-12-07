@@ -52,7 +52,7 @@ async function setup(now = START) {
   const ownerVersion = async () => (await data.owner.get()).version;
   return {
     ...data,
-    doses_repo: data.doses,
+    doseRepo: data.doses,
     pet,
     rx,
     pass,
@@ -205,11 +205,11 @@ describe('dose generation: zones', () => {
   });
 
   it('keeps a logged dose through a zone change and adds no second dose at its instant', async () => {
-    const { rx, pass, doses, owner, ownerVersion, doses_repo } = await setup();
+    const { rx, pass, doses, owner, ownerVersion, doseRepo } = await setup();
     await rx();
     await pass(START.toISOString());
     const first = (await doses())[0]!;
-    await doses_repo.log({ doseId: first.id, status: 'TAKEN' });
+    await doseRepo.log({ doseId: first.id, status: 'TAKEN' });
     // Same UTC offset, so the new version wants the same instants; the version still moves.
     await owner.update({ version: await ownerVersion(), timeZone: 'Asia/Singapore' });
     await pass(START.toISOString());

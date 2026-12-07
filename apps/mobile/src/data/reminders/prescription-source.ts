@@ -22,7 +22,8 @@ interface DoseRow {
  * gets none (`lateTrigger: null`, the spec's "skip past triggers"). `expiresAt` is the next dose
  * of the same prescription: no dose reminder is shown after it is due. A logged dose has no
  * reminder (it is dropped after `expiresAt` is worked out, so the dose before it still ends at
- * it). The schedule is checked too, since after the app was closed past the 14-day window the next stored dose may be days later.
+ * it). The schedule is checked too, since after the app was closed past the 14-day window the
+ * next stored dose may be days later.
  */
 export const prescriptionSource: SourceAdapter = {
   kind: 'PRESCRIPTION',
