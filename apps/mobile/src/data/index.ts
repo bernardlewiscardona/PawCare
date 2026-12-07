@@ -38,6 +38,10 @@ export type {
   TimeZoneChangePreview,
   ReconcileResult,
   SourceCheck,
+  CustomReminder,
+  CustomReminderStatus,
+  CreateCustomReminderInput,
+  CustomReminderPage,
 } from './types';
 export type { CareDueGroup } from '@pawcare/core';
 export { isDelayed } from './reminders/reconcile';

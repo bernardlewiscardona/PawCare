@@ -26,6 +26,10 @@ import {
   createRemindersRepository,
   type RemindersRepository,
 } from '../reminders/reminders-repository';
+import {
+  createCustomReminderRepository,
+  type CustomReminderRepository,
+} from '../custom-reminders/custom-reminder-repository';
 import { openNodeConnection } from './node-sqlite';
 
 export async function openTestData(options: { now?: Date } = {}): Promise<{
@@ -41,6 +45,7 @@ export async function openTestData(options: { now?: Date } = {}): Promise<{
   timeline: TimelineRepository;
   reminderPreferences: ReminderPreferencesRepository;
   reminders: RemindersRepository;
+  customReminders: CustomReminderRepository;
   ownerId: string;
 }> {
   const db = createDatabase(openNodeConnection());
@@ -66,6 +71,7 @@ export async function openTestData(options: { now?: Date } = {}): Promise<{
     timeline: createTimelineRepository(db, deps, ownerId),
     reminderPreferences: createReminderPreferencesRepository(db, deps, ownerId),
     reminders: createRemindersRepository(db, deps, ownerId),
+    customReminders: createCustomReminderRepository(db, deps, ownerId),
     ownerId,
   };
 }
