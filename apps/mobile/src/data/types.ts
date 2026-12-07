@@ -459,3 +459,44 @@ export interface TimelinePage {
   data: TimelineEntry[];
   nextCursor: string | null;
 }
+
+/** RM-03: a reminder the owner writes for themselves. */
+export type CustomReminderStatus = 'ACTIVE' | 'DISABLED' | 'PAST' | 'ENDED';
+
+export interface CustomReminder {
+  id: string;
+  petId: string;
+  title: string;
+  startDate: string;
+  startTime: string; // HH:MM
+  /** Which of two instants a start time that happens twice uses; otherwise `null`. */
+  repeatedTime: 'EARLIER' | 'LATER' | null;
+  recurrence: 'NONE' | 'DAILY';
+  endsOn: string | null;
+  timeZone: string;
+  enabled: boolean;
+  status: CustomReminderStatus;
+  /** Set only when `status` is `DISABLED`. */
+  offReason: 'OWNER' | 'PET_ARCHIVED' | null;
+  /** The next alert (ISO UTC); set only when `status` is `ACTIVE`. */
+  nextTriggerAt: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateCustomReminderInput {
+  petId: string;
+  title: string;
+  startDate: string;
+  startTime: string;
+  /** Needed when the start time happens twice on its date (clocks go back). */
+  repeated?: 'EARLIER' | 'LATER';
+  recurrence: 'NONE' | 'DAILY';
+  endsOn?: string | null;
+}
+
+export interface CustomReminderPage {
+  data: CustomReminder[];
+  nextCursor: string | null;
+}
