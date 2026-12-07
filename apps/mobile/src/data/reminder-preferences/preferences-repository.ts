@@ -198,7 +198,7 @@ export function createReminderPreferencesRepository(
         dateOnlyDeliveryTime: prefs.dateOnlyDeliveryTime,
         nextDateOnlyDelivery: next,
         observesDst: observesDst(to, Number(localDate(to, now).slice(0, 4))),
-        moves: ['date-only', 'medication-following-zone'],
+        moves: ['date-only', 'medication-following-zone', 'custom'],
         stays: ['appointments', 'medication-fixed-zone'],
       };
     },

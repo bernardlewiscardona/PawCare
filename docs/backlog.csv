@@ -50,7 +50,8 @@ RM-02-RX-APP,Exact-alarm prompt and settings row on the phone,Task,RM,High,Propo
 RM-02-AP,Appointment reminders,Task,RM,High,Proposed,AP-01 RM-02,docs/spec/epics/RM.md
 RM-02-IN,Inventory alert reminders,Task,RM,High,Proposed,IN-04 RM-02,docs/spec/epics/RM.md
 RM-02-APP,Notification tap routing and delayed label,Task,RM,High,Proposed,RM-02 RM-04,docs/spec/epics/RM.md
-RM-03,Create and manage a custom reminder,User Story,RM,Medium,Proposed,PF-02 RM-01 RM-02,docs/spec/epics/RM.md
+RM-03,Create and manage a custom reminder,User Story,RM,Medium,In Review,PF-02 RM-01 RM-02,docs/spec/epics/RM.md
+RM-03-APP,Custom reminder form and list on the phone data layer,Task,RM,Medium,Proposed,RM-03 LOCAL-01,docs/spec/epics/RM.md
 RM-04,Review and act on reminder occurrences,User Story,RM,High,Proposed,RM-02 RM-03,docs/spec/epics/RM.md
 IN-01,Register household pet supplies,User Story,IN,Medium,Proposed,FN-01 PF-02,docs/spec/epics/IN.md
 IN-02,Add stock and track expiry batches,User Story,IN,Medium,Proposed,IN-01,docs/spec/epics/IN.md

@@ -7,6 +7,7 @@ Reviewed 19 Nov 2026. Overall the design matches the spec closely: owner scoping
 The first migration (`apps/api/prisma/migrations/*_erd_schema`, branch `SETUP-01_Migrations`) applies these items:
 
 - **Resolved in the schema:** 1 (`follows_owner_zone`), 3 (unique fulfillment), 4 (UUIDv7), 5 (attachment row created at upload start; `scan_status` covers the upload states; `file_assets.created_at`), 6 (at most one non-invalidated dose per prescription and instant), 7 (`stock_transactions.owner_id` and UNIQUE(owner_id, request_key)), 10 (`appointments.outcome_actor_id`), 12 (same-owner, same-pet FK; the Completed-only rule stays in the API), 14 (partial unique indexes), 15 (`owner_id` on every reminder table).
+- **Upload gap (phone-only):** `custom_reminders.repeated_time` (`'EARLIER'` or `'LATER'`, RM-03) has no baseline column. The baseline's `starts_at_local` is a `timestamp` with no offset, so it can't record which of two repeated times the owner chose. The upload (AUTH-01) must either add the column or resolve it into a plain start time first.
 - **Left to the application:** 8 (the delayed marker is derived from `available_at - trigger_at_utc`), 11 (update `occurrence_date` when rescheduling), the Completed-only part of 12, and the flow fixes 9 and 16–18.
 - **Still open:** 2 (D-ERD-2) and 13 (no display unit for weight is stored).
 
