@@ -378,16 +378,26 @@ describe('prescription source: logged doses', () => {
   });
 
   it('keeps the expiry of the dose before a logged dose at the logged dose time', async () => {
-    const { rx, pass, doses, logAt, reminders } = await setup();
-    await rx();
+    const { rx, pass, doses, logAt, reminders, owner } = await setup();
+    await rx({ startsOn: '2026-12-02' });
     await pass(START.toISOString());
-    const [first, second] = await doses();
-    await logAt(DAY2_01, second!.id);
-    await pass(DAY2_01);
+    // Log today's 20:00 Manila dose (12:00Z), then move the owner to Los Angeles. That dose stays
+    // (logged) but is off the new schedule, whose times are 16:00Z and 04:00Z.
+    const logged = (await doses())[0]!;
+    await logAt(START.toISOString(), logged.id);
+    await owner.update({ version: (await owner.get()).version, timeZone: 'America/Los_Angeles' });
+    await pass(START.toISOString());
+    const before = (await reminders()).find(
+      (r) => r.trigger_at_utc === '2026-12-03T04:00:00.000Z',
+    )!;
+    expect(before.state).toBe('PENDING');
+
+    // After the logged instant, before the schedule's next dose (16:00Z): the earlier dose's
+    // reminder ended at the logged dose time, so it is no longer shown.
+    await pass('2026-12-03T13:00:00.000Z');
     const rows = await reminders();
-    // The second dose is due and logged; the first reminder still ends when it was due.
-    expect(rows.find((r) => r.dose_occurrence_id === first!.id)!.state).toBe('SUPPRESSED');
-    expect(rows.find((r) => r.dose_occurrence_id === second!.id)!.state).toBe('CANCELED');
+    expect(rows.find((r) => r.id === before.id)!.state).toBe('SUPPRESSED');
+    expect(rows.find((r) => r.dose_occurrence_id === logged.id)!.state).toBe('CANCELED');
   });
 
   it('leaves an available reminder available when its dose is logged later', async () => {
