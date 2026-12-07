@@ -126,7 +126,16 @@ export interface Vaccination {
    * The documented next due date, or `null` when none was entered ("No next date recorded"; never
    * inferred). `overdue` is worked out when read: the due date is before the owner's today.
    */
-  nextDue: { id: string; dueOn: string; overdue: boolean } | null;
+  nextDue: {
+    id: string;
+    dueOn: string;
+    /** Always `false` once fulfilled. */
+    overdue: boolean;
+    /** The vaccination that closed this due date (VC-04), or `null` while it is open. */
+    fulfilledByVaccinationId: string | null;
+  } | null;
+  /** The earlier due date this vaccination closed (VC-04), or `null`. */
+  fulfills: { dueItemId: string; vaccinationId: string; dueOn: string } | null;
   status: 'ACTIVE' | 'VOIDED';
   provenance: 'OWNER_ENTERED';
   voidReason: string | null;
@@ -136,6 +145,19 @@ export interface Vaccination {
   updatedAt: string;
 }
 
+/** An open (not yet closed) due date of an active vaccination, for the due-item picker (VC-04). */
+export interface OpenDueItem {
+  id: string;
+  vaccinationId: string;
+  vaccineName: string;
+  /** Date only, `YYYY-MM-DD`: when the source vaccine was given. */
+  administeredOn: string;
+  /** Date only, `YYYY-MM-DD`. */
+  dueOn: string;
+  /** The due date is before the owner's today. */
+  overdue: boolean;
+}
+
 export interface CreateVaccinationInput {
   petId: string;
   vaccineName: string;
@@ -143,6 +165,8 @@ export interface CreateVaccinationInput {
   providerName?: string;
   batchLabel?: string;
   nextDueOn?: string;
+  /** Closes this open due item (VC-04), in the same write as the new record. */
+  fulfillsDueItemId?: string;
   /** Set after the owner confirms a vaccine with the same name on the same date. */
   confirmSimilar?: boolean;
   /** Set after the owner confirms a date before the pet's birth date. */

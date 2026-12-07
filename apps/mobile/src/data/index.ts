@@ -14,6 +14,7 @@ export type {
   Vaccination,
   CreateVaccinationInput,
   VaccinationPage,
+  OpenDueItem,
   ScheduleMode,
   Prescription,
   CreatePrescriptionInput,
