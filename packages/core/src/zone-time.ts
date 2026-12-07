@@ -40,6 +40,16 @@ export function wallTimeFromParts(formatted: readonly Intl.DateTimeFormatPart[])
   return Date.UTC(parts.year!, parts.month! - 1, parts.day!, hour, parts.minute!);
 }
 
+/** `HH:MM` of formatted parts, with the same engine handling as `wallTimeFromParts`. */
+export function clockTimeFromParts(formatted: readonly Intl.DateTimeFormatPart[]): string {
+  return new Date(wallTimeFromParts(formatted)).toISOString().slice(11, 16);
+}
+
+/** The local clock time (`HH:MM`, 24-hour, midnight is `00:00`) at instant `at` in `zone`. */
+export function localClockTime(zone: string, at: Date): string {
+  return clockTimeFromParts(formatter(zone).formatToParts(at));
+}
+
 /** The zone's wall time at instant `t`, read as if it were UTC, to the minute. */
 function wallTime(zone: string, t: number): number {
   return wallTimeFromParts(formatter(zone).formatToParts(new Date(t)));

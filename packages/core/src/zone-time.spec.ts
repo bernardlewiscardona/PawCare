@@ -6,6 +6,8 @@ import {
   resolveLocalTime,
   sameClock,
   wallTimeFromParts,
+  clockTimeFromParts,
+  localClockTime,
 } from './zone-time.js';
 
 describe('addDays', () => {
@@ -131,4 +133,27 @@ describe('wallTimeFromParts', () => {
     expect(() => wallTimeFromParts(parts('02', [{ type: 'dayPeriod', value: 'PM' }]))).toThrow(
       /12-hour/,
     ));
+});
+
+describe('localClockTime', () => {
+  it('reads the local HH:MM of an instant', () => {
+    expect(localClockTime('Asia/Manila', new Date('2026-12-05T12:00:00.000Z'))).toBe('20:00');
+    expect(localClockTime('Asia/Manila', new Date('2026-12-05T16:00:30.500Z'))).toBe('00:00');
+  });
+
+  it('reads hour 24 as 00 and fails loudly on 12-hour output', () => {
+    const parts = (hour: string, extra: Intl.DateTimeFormatPart[] = []) =>
+      [
+        { type: 'month', value: '12' },
+        { type: 'day', value: '03' },
+        { type: 'year', value: '2026' },
+        { type: 'hour', value: hour },
+        { type: 'minute', value: '30' },
+        ...extra,
+      ] as Intl.DateTimeFormatPart[];
+    expect(clockTimeFromParts(parts('24'))).toBe('00:30');
+    expect(() => clockTimeFromParts(parts('02', [{ type: 'dayPeriod', value: 'PM' }]))).toThrow(
+      /12-hour/,
+    );
+  });
 });

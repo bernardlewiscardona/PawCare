@@ -2,6 +2,7 @@ import {
   addDays,
   CARE_DUE_WINDOW_DAYS,
   isDoseOverdue,
+  localClockTime,
   localDate,
   prescriptionLifecycle,
   vaccineDueGroup,
@@ -54,20 +55,6 @@ const KIND_RANK: Record<CareDueItem['kind'], number> = {
   OVERDUE_DOSES: 1,
   DOSE: 2,
 };
-
-/** `HH:MM:SS.mmm` of an instant in a zone, so same-day rows sort by wall-clock time. */
-function localTime(timeZone: string, instant: Date): string {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone,
-    hourCycle: 'h23',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(instant);
-  const part = (type: string) => parts.find((p) => p.type === type)!.value;
-  const ms = String(instant.getUTCMilliseconds()).padStart(3, '0');
-  return `${part('hour')}:${part('minute')}:${part('second')}.${ms}`;
-}
 
 interface Sortable {
   item: CareDueItem;
@@ -190,7 +177,7 @@ export function createCareDueRepository(
           } else if (localDate(row.time_zone, scheduled) === rxLocalToday) {
             rows.push({
               date: rxLocalToday,
-              time: localTime(row.time_zone, scheduled),
+              time: localClockTime(row.time_zone, scheduled),
               item: {
                 kind: 'DOSE',
                 id: row.id,
@@ -210,7 +197,7 @@ export function createCareDueRepository(
           rows.push({
             item,
             date: localDate(item.timeZone, oldest),
-            time: localTime(item.timeZone, oldest),
+            time: localClockTime(item.timeZone, oldest),
           });
         }
 
