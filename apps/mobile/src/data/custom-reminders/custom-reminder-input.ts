@@ -1,7 +1,12 @@
 import { RECURRENCES, type FieldErrors } from '@pawcare/core';
 import { validationFailed } from '../errors';
+import { checkIdAndVersion } from '../medical/medical-input';
 import { CHOOSE_RECURRENCE, INVALID, REQUIRED, asRecord, rejectUnknown } from '../shape';
-import type { CreateCustomReminderInput } from '../types';
+import type {
+  CreateCustomReminderInput,
+  SetCustomReminderEnabledInput,
+  UpdateCustomReminderInput,
+} from '../types';
 
 const ALLOWED = [
   'petId',
@@ -40,4 +45,43 @@ export function parseCreateCustomReminderInput(input: unknown): CreateCustomRemi
   }
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as CreateCustomReminderInput;
+}
+
+/** The shape of an update; the recurrence and the pet can't change, so they aren't allowed. */
+export function parseUpdateCustomReminderInput(input: unknown): UpdateCustomReminderInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(
+    record,
+    ['id', 'version', 'title', 'startDate', 'startTime', 'repeated', 'endsOn'],
+    errors,
+  );
+  checkIdAndVersion(record, errors);
+  for (const field of ['title', 'startDate', 'startTime']) {
+    if (record[field] !== undefined && typeof record[field] !== 'string') errors[field] = [INVALID];
+  }
+  if (
+    record.repeated !== undefined &&
+    record.repeated !== 'EARLIER' &&
+    record.repeated !== 'LATER'
+  ) {
+    errors.repeated = [INVALID];
+  }
+  if (record.endsOn !== undefined && record.endsOn !== null && typeof record.endsOn !== 'string') {
+    errors.endsOn = [INVALID];
+  }
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as UpdateCustomReminderInput;
+}
+
+/** The shape of an enable or disable. */
+export function parseSetCustomReminderEnabledInput(input: unknown): SetCustomReminderEnabledInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['id', 'version', 'enabled'], errors);
+  checkIdAndVersion(record, errors);
+  if (record.enabled === undefined) errors.enabled = [REQUIRED];
+  else if (typeof record.enabled !== 'boolean') errors.enabled = [INVALID];
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as SetCustomReminderEnabledInput;
 }
