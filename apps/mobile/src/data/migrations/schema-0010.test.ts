@@ -90,7 +90,8 @@ describe('custom_reminders (0010)', () => {
     await expect(add({ recurrence: 'WEEKLY' })).rejects.toThrow(/CHECK/);
     await expect(add({ recurrence: 'DAILY', ends_on: '2026-12-08' })).rejects.toThrow(/CHECK/);
     await expect(add({ recurrence: 'NONE', ends_on: '2026-12-09' })).rejects.toThrow(/CHECK/);
-    await expect(add({ recurrence: 'DAILY', ends_on: '2026-02-30' })).rejects.toThrow(/CHECK/);
+    await expect(add({ recurrence: 'DAILY', ends_on: '2027-02-30' })).rejects.toThrow(/CHECK/);
+    await expect(add({ recurrence: 'DAILY', ends_on: '2027-13-01' })).rejects.toThrow(/CHECK/);
     await expect(add({ enabled: 2 })).rejects.toThrow(/CHECK/);
     await expect(add({ version: 0 })).rejects.toThrow(/CHECK/);
     await expect(add({ repeated_time: 'BOTH' })).rejects.toThrow(/CHECK/);
