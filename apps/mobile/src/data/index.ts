@@ -15,6 +15,8 @@ export type {
   CreateVaccinationInput,
   VaccinationPage,
   OpenDueItem,
+  CareDueItem,
+  CareDuePage,
   ScheduleMode,
   Prescription,
   CreatePrescriptionInput,
@@ -31,6 +33,7 @@ export type {
   ReconcileResult,
   SourceCheck,
 } from './types';
+export type { CareDueGroup } from '@pawcare/core';
 export { isDelayed } from './reminders/reconcile';
 export type { OpenResult, PawCareData } from './open';
 export type { TableName } from './database';
