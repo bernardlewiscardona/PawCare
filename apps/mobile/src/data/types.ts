@@ -123,6 +123,13 @@ export interface UpdateMedicalEventInput {
   confirmBeforeBirth?: boolean;
 }
 
+/** MR-04: voids an ACTIVE event; the reason (1–500 characters) is kept with it. */
+export interface VoidMedicalEventInput {
+  id: string;
+  version: number;
+  reason: string;
+}
+
 export interface MedicalEventPage {
   data: MedicalEvent[];
   nextCursor: string | null;
