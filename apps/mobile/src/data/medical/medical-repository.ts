@@ -1,4 +1,5 @@
 import {
+  ErrorCode,
   checkMedicalEventDate,
   isRuleError,
   normalizeMedicalNotes,
@@ -11,7 +12,7 @@ import {
 import { recordChange } from '../change-log';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
-import { confirmationRequired, conflict, notFound, validationFailed } from '../errors';
+import { DataError, confirmationRequired, conflict, notFound, validationFailed } from '../errors';
 import {
   beforeBirthWarning,
   insertCareRecord,
@@ -23,6 +24,7 @@ import {
   type EditableCareRecord,
 } from '../care-records/care-record';
 import { UUID, badCursor, parsePageQuery } from '../paging';
+import { INVALID } from '../shape';
 import type { SqlConnection } from '../sql';
 import type {
   CreateMedicalEventInput,
@@ -55,10 +57,13 @@ export interface MedicalRepository {
   /** Any status, archived pets included. Unknown or another owner's → `NOT_FOUND`. */
   get(id: string): Promise<MedicalEvent>;
   /**
-   * A pet's ACTIVE medical events, newest date first, ID as tiebreak; archived pets included.
-   * The health timeline (MR-03) lists every kind; MR-04 adds voided records here.
+   * A pet's medical events, newest date first, ID as tiebreak; archived pets included. Voided
+   * events only with `includeVoided: true` (MR-04). The health timeline (MR-03) lists every kind.
    */
-  listForPet(petId: string, query?: { limit?: number; cursor?: string }): Promise<MedicalEventPage>;
+  listForPet(
+    petId: string,
+    query?: { limit?: number; cursor?: string; includeVoided?: boolean },
+  ): Promise<MedicalEventPage>;
 }
 
 interface MedicalRow {
@@ -198,6 +203,27 @@ async function mergeMedicalUpdate(
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   const order: MedicalField[] = ['eventType', 'title', 'occurrenceDate', 'notes', 'providerName'];
   return { next, fields: order.filter((field) => next[field] !== current[field]) };
+}
+
+/** Page query plus `includeVoided`; every field error is reported together. */
+function parseMedicalListQuery(query: {
+  limit?: number;
+  cursor?: string;
+  includeVoided?: boolean;
+}): { limit: number; cursor?: string; includeVoided: boolean } {
+  const errors: FieldErrors = {};
+  if (query.includeVoided !== undefined && typeof query.includeVoided !== 'boolean') {
+    errors.includeVoided = [INVALID];
+  }
+  let page: { limit: number; cursor?: string } | undefined;
+  try {
+    page = parsePageQuery(query);
+  } catch (e) {
+    if (!(e instanceof DataError) || e.code !== ErrorCode.VALIDATION_FAILED) throw e;
+    Object.assign(errors, (e.details as { fields: FieldErrors }).fields);
+  }
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return { ...page!, includeVoided: query.includeVoided === true };
 }
 
 export function createMedicalRepository(
@@ -347,7 +373,7 @@ export function createMedicalRepository(
     },
 
     async listForPet(petId, query = {}) {
-      const { limit, cursor } = parsePageQuery(query);
+      const { limit, cursor, includeVoided } = parseMedicalListQuery(query);
       return db.read(async (c) => {
         const ownedPetId = await readOwnedPetId(c, ownerId, petId);
         if (ownedPetId === undefined) throw notFound();
@@ -364,13 +390,14 @@ export function createMedicalRepository(
         }
         const rows = await c.all<MedicalRow>(
           `${SELECT_MEDICAL}
-           WHERE r.owner_id = ? AND r.pet_id = ? AND r.status = 'ACTIVE'
+           WHERE r.owner_id = ? AND r.pet_id = ? AND (? OR r.status = 'ACTIVE')
              AND (? IS NULL OR (r.occurrence_date, r.id) < (?, ?))
            ORDER BY r.occurrence_date DESC, r.id DESC
            LIMIT ?`,
           [
             ownerId,
             pet.id,
+            includeVoided ? 1 : 0,
             after?.id ?? null,
             after?.occurrence_date ?? null,
             after?.id ?? null,
