@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createDatabase } from '../database';
 import type { SqlConnection, SqlValue } from '../sql';
 import { openNodeConnection } from '../testing/node-sqlite';
-import { MIGRATIONS, migrate } from './index';
+import { LATEST_VERSION, MIGRATIONS, migrate } from './index';
 
 const OWNER = '01900000-0000-7000-8000-000000000001';
 const OTHER_OWNER = '01900000-0000-7000-8000-000000000009';
@@ -91,8 +91,8 @@ const addLog = (cols: Record<string, SqlValue> = {}) =>
   });
 
 describe('dose_logs (0009)', () => {
-  it('is at version 9 and accepts a valid row', async () => {
-    expect(await conn.get('PRAGMA user_version')).toEqual({ user_version: 9 });
+  it('accepts a valid row', async () => {
+    expect(await conn.get('PRAGMA user_version')).toEqual({ user_version: LATEST_VERSION });
     await addLog();
     expect(await conn.get('SELECT status, note, version FROM dose_logs')).toEqual({
       status: 'TAKEN',
