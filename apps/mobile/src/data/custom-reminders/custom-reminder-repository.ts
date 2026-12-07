@@ -3,6 +3,7 @@ import {
   checkDeliveryTime,
   checkEndDate,
   checkReminderStart,
+  customTriggers,
   isRuleError,
   nextCustomTrigger,
   normalizeReminderTitle,
@@ -90,20 +91,25 @@ const SELECT_CUSTOM = `
   JOIN pets p ON p.owner_id = c.owner_id AND p.id = c.pet_id
   LEFT JOIN reminder_schedules s ON s.owner_id = c.owner_id AND s.custom_reminder_id = c.id`;
 
-/** The slots (occurrence keys without `custom:{id}:`) already shown or suppressed. */
+/**
+ * The slots (occurrence keys without `custom:{id}:`) already shown or suppressed, plus slots
+ * whose alert time has passed while still PENDING (the pass never plans those again).
+ */
 async function readDoneSlots(
   c: SqlConnection,
   ownerId: string,
   rows: CustomReminderRow[],
+  now: Date,
 ): Promise<Map<string, Set<string>>> {
   const done = new Map<string, Set<string>>();
   const withSchedule = rows.filter((row) => row.schedule_id !== null);
   if (withSchedule.length === 0) return done;
   const found = await c.all<{ schedule_id: string; occurrence_key: string }>(
     `SELECT DISTINCT schedule_id, occurrence_key FROM reminder_occurrences
-     WHERE owner_id = ? AND state IN ('AVAILABLE', 'SUPPRESSED')
+     WHERE owner_id = ?
+       AND (state IN ('AVAILABLE', 'SUPPRESSED') OR (state = 'PENDING' AND trigger_at_utc <= ?))
        AND schedule_id IN (${withSchedule.map(() => '?').join(', ')})`,
-    [ownerId, ...withSchedule.map((row) => row.schedule_id)],
+    [ownerId, now.toISOString(), ...withSchedule.map((row) => row.schedule_id)],
   );
   const byReminder = new Map(withSchedule.map((row) => [row.schedule_id!, row.id]));
   for (const { schedule_id, occurrence_key } of found) {
@@ -133,10 +139,14 @@ function toCustomReminder(
   let status: CustomReminder['status'];
   let offReason: CustomReminder['offReason'] = null;
   if (trigger === null) status = row.recurrence === 'NONE' ? 'PAST' : 'ENDED';
-  else if (row.enabled === 0) {
+  else if (row.pet_archived === 1) {
+    // Read-only while the pet is archived, whatever the owner's switch says.
+    status = 'DISABLED';
+    offReason = 'PET_ARCHIVED';
+  } else if (row.enabled === 0) {
     status = 'DISABLED';
     offReason = 'OWNER';
-  } else if (row.pet_archived === 1 || row.suppressed_by_archive === 1) {
+  } else if (row.suppressed_by_archive === 1) {
     status = 'DISABLED';
     offReason = 'PET_ARCHIVED';
   } else status = 'ACTIVE';
@@ -166,7 +176,7 @@ async function toCustomReminders(
   rows: CustomReminderRow[],
   now: Date,
 ): Promise<CustomReminder[]> {
-  const done = await readDoneSlots(c, ownerId, rows);
+  const done = await readDoneSlots(c, ownerId, rows, now);
   return rows.map((row) => toCustomReminder(row, done.get(row.id) ?? new Set(), now));
 }
 
@@ -253,12 +263,14 @@ function mergeCustomUpdate(
     }
     return result;
   };
-  const next: CustomFields = {
+  const was: CustomFields = {
     title: current.title,
     startsAtLocal: `${current.startDate}T${current.startTime}:00`,
     repeatedTime: current.repeatedTime,
     endsOn: current.endsOn,
   };
+  const next: CustomFields = { ...was };
+  const begun = current.recurrence === 'DAILY' && isStarted(current, now);
   if (dto.title !== undefined)
     next.title = take('title', normalizeReminderTitle(dto.title), next.title);
 
@@ -279,14 +291,15 @@ function mergeCustomUpdate(
       dateOk = false;
     } else time = checked;
   }
+  // A begun daily keeps its repeated-time choice unless its time of day moves.
   const repeatedChanged =
+    !begun &&
     dto.repeated !== undefined &&
     current.repeatedTime !== null &&
     dto.repeated !== current.repeatedTime;
   const startChanged = date !== current.startDate || time !== current.startTime || repeatedChanged;
   if (startChanged && dateOk) {
     const zone = current.timeZone;
-    const begun = current.recurrence === 'DAILY' && isStarted(current, now);
     if (begun) {
       if (date !== current.startDate) {
         errors.startDate = ["The start date can't change after a daily reminder has begun."];
@@ -322,30 +335,30 @@ function mergeCustomUpdate(
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
 
   const fields: CustomChanges['fields'] = [];
-  const was: CustomFields = {
-    title: current.title,
-    startsAtLocal: `${current.startDate}T${current.startTime}:00`,
-    repeatedTime: current.repeatedTime,
-    endsOn: current.endsOn,
-  };
   for (const field of ['title', 'startsAtLocal', 'repeatedTime', 'endsOn'] as const) {
     if (next[field] !== was[field]) fields.push(field);
   }
   return { next, fields };
 }
 
-/** Whether the first alert of the reminder's current start is already behind `now`. */
+/**
+ * Whether the first alert of the reminder's current start is already behind `now`. Read from
+ * the shared trigger function, which shifts a time lost to a clock change and takes the earlier
+ * of a repeated one, so a zone change never makes a start weeks ahead look begun.
+ */
 function isStarted(current: CustomReminder, now: Date): boolean {
-  const start = checkReminderStart(
+  const first = customTriggers(
     {
-      date: current.startDate,
-      time: current.startTime,
-      repeated: current.repeatedTime ?? undefined,
+      startsAtLocal: `${current.startDate}T${current.startTime}:00`,
+      repeatedTime: current.repeatedTime,
+      recurrence: current.recurrence,
+      endsOn: current.endsOn,
+      timeZone: current.timeZone,
     },
-    current.timeZone,
-    now,
-  );
-  return isRuleError(start);
+    current.startDate,
+    current.startDate,
+  )[0];
+  return first !== undefined && Date.parse(first.instant) <= now.getTime();
 }
 
 export function createCustomReminderRepository(

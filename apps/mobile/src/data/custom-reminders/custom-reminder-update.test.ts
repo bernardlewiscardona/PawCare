@@ -218,6 +218,51 @@ describe('custom reminders: update a daily', () => {
     });
   });
 
+  it('still moves the start date weeks ahead when its time falls in a gap after a zone change', async () => {
+    const { reminders, create, owner } = await setup();
+    const r = await create({ startDate: '2027-03-14', startTime: '02:30', recurrence: 'DAILY' });
+    await owner.update({
+      version: (await owner.get()).version,
+      timeZone: 'America/New_York',
+    });
+    const updated = await reminders.update({ id: r.id, version: 1, startDate: '2027-03-20' });
+    expect(updated).toMatchObject({ startDate: '2027-03-20', version: 2 });
+  });
+
+  it('ignores a repeated choice on a begun daily when the time does not change', async () => {
+    const { at, owner, pet, db, lastLog } = await setup();
+    await owner.update({ version: (await owner.get()).version, timeZone: 'Europe/London' });
+    const r = await at(NOW.toISOString()).create({
+      petId: pet.id,
+      title: 'Brush',
+      startDate: '2027-10-31', // 01:30 happens twice in London
+      startTime: '01:30',
+      recurrence: 'DAILY',
+      repeated: 'LATER',
+    });
+    expect(r.repeatedTime).toBe('LATER');
+    const later = at('2027-11-02T00:00:00.000Z');
+    const before = await snapshot(db);
+    const same = await later.update({ id: r.id, version: 1, repeated: 'EARLIER' });
+    expect(same).toEqual(await later.get(r.id));
+    expect(same).toMatchObject({ repeatedTime: 'LATER', version: 1 });
+    expect(await snapshot(db)).toEqual(before);
+    expect((await lastLog())!.action).toBe('custom_reminder.created');
+  });
+
+  it("counts a daily's passed pending alert as today's before the pass runs", async () => {
+    const { at, create, pass } = await setup();
+    const early = '2026-12-07T23:00:00.000Z'; // 07:00 on 8 Dec
+    const r = await create(
+      { startDate: '2026-12-08', startTime: '08:00', recurrence: 'DAILY' },
+      early,
+    );
+    await pass(early).reconcile();
+    const nine = '2026-12-08T01:00:00.000Z'; // 09:00: the 08:00 alert has passed, no pass yet
+    const updated = await at(nine).update({ id: r.id, version: 1, startTime: '10:00' });
+    expect(updated.nextTriggerAt).toBe('2026-12-09T02:00:00.000Z');
+  });
+
   it('moves the start date while the start is still ahead', async () => {
     const { reminders, create } = await setup();
     const r = await create({ startDate: '2026-12-10', startTime: '09:00', recurrence: 'DAILY' });

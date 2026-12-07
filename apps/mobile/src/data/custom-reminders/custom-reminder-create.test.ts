@@ -308,4 +308,24 @@ describe('custom reminders: read', () => {
       nextTriggerAt: null,
     });
   });
+
+  it('reports PET_ARCHIVED over OWNER when the pet is archived and the owner turned it off', async () => {
+    const { reminders, pet, db } = await setup();
+    const r = await reminders.create({
+      petId: pet.id,
+      title: 'Once',
+      startDate: '2026-12-09',
+      startTime: '07:00',
+      recurrence: 'NONE',
+    });
+    await db.write(['custom_reminders', 'pets'], async (c) => {
+      await c.run('UPDATE custom_reminders SET enabled = 0 WHERE id = ?', [r.id]);
+      await c.run('UPDATE pets SET archived_at = ? WHERE id = ?', [NOW.toISOString(), pet.id]);
+    });
+    expect(await reminders.get(r.id)).toMatchObject({
+      status: 'DISABLED',
+      offReason: 'PET_ARCHIVED',
+      enabled: false,
+    });
+  });
 });

@@ -39,9 +39,9 @@ async function setup() {
     c.run('UPDATE pets SET archived_at = ? WHERE id = ?', [NOW.toISOString(), archivedPet.id]),
   );
   await pass().reconcile();
-  const moveToLondon = () =>
+  const moveToLondon = async () =>
     data.owner.update({
-      version: 2,
+      version: (await data.owner.get()).version,
       timeZone: 'Europe/London',
     });
   const occurrences = () =>
@@ -63,6 +63,7 @@ describe('custom reminders: the owner changes time zone', () => {
         timeZone: 'Europe/London',
         version: 1,
         startTime: '07:00',
+        updatedAt: r.updatedAt,
       });
     }
     const logs = await db.read((c) =>
@@ -112,7 +113,7 @@ describe('custom reminders: the owner changes time zone', () => {
       startTime: '12:00', // 12:00 Manila, still ahead
       recurrence: 'NONE',
     });
-    await owner.update({ version: 2, timeZone: 'Pacific/Auckland' }); // 13:00 there: already past
+    await owner.update({ version: (await owner.get()).version, timeZone: 'Pacific/Auckland' }); // 13:00 there: already past
     const e = await customReminders
       .update({ id: r.id, version: 1, startTime: '12:30' })
       .catch((x: unknown) => x);

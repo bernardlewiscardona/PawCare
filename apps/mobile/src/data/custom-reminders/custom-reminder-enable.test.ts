@@ -185,6 +185,30 @@ describe('custom reminders: enable after a pet restore', () => {
     });
   });
 
+  it('leaves a restored-but-suppressed reminder unchanged when asked to turn it off', async () => {
+    const { create, pass, at, setArchived, db, schedule } = await setup();
+    const r = await create({ startDate: '2026-12-08', startTime: '09:00', recurrence: 'DAILY' });
+    await pass(NOW.toISOString()).reconcile();
+    await setArchived(NOW.toISOString());
+    await pass(NOW.toISOString()).reconcile();
+    await setArchived(null);
+    const later = '2026-12-28T00:00:00.000Z'; // every suppressed row is past
+    await pass(later).reconcile();
+
+    const read = await at(later).get(r.id);
+    expect(read).toMatchObject({ enabled: true, status: 'DISABLED', offReason: 'PET_ARCHIVED' });
+    const before = await snapshot(db);
+    const same = await at(later).setEnabled({ id: r.id, version: read.version, enabled: false });
+    expect(same).toEqual(read);
+    expect(await snapshot(db)).toEqual(before);
+    expect(await schedule()).toMatchObject({ suppressed_by_archive: 1 });
+    expect(await at(later).get(r.id)).toMatchObject({
+      status: 'DISABLED',
+      offReason: 'PET_ARCHIVED',
+      version: read.version,
+    });
+  });
+
   it('cancels future suppressed alerts so they come back', async () => {
     const { create, pass, at, occurrences, setArchived } = await setup();
     const r = await create({ startDate: '2026-12-08', startTime: '09:00', recurrence: 'DAILY' });
