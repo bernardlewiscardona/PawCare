@@ -67,8 +67,10 @@ const SELECT_VACCINATION = `
          f.id AS fulfills_id, f.vaccination_id AS fulfills_source, f.due_on AS fulfills_due_on
   FROM care_records r
   JOIN vaccinations v ON v.owner_id = r.owner_id AND v.record_id = r.id
-  LEFT JOIN vaccine_due_items d ON d.owner_id = v.owner_id AND d.vaccination_id = v.record_id
-  LEFT JOIN vaccine_due_items f ON f.owner_id = v.owner_id AND f.fulfilled_by_vaccination_id = v.record_id`;
+  LEFT JOIN vaccine_due_items d ON d.owner_id = v.owner_id AND d.pet_id = v.pet_id
+    AND d.vaccination_id = v.record_id
+  LEFT JOIN vaccine_due_items f ON f.owner_id = v.owner_id AND f.pet_id = v.pet_id
+    AND f.fulfilled_by_vaccination_id = v.record_id`;
 
 /** `today` is the owner's local date: a due date before it is Overdue (derived, never stored). */
 function toVaccination(row: VaccinationRow, today: string): Vaccination {
@@ -161,7 +163,7 @@ async function checkFulfilledItem(
   petId: string,
   itemId: string,
   administeredOn: string,
-): Promise<{ sourceId: string; sourceVersion: number }> {
+): Promise<{ itemId: string; sourceId: string; sourceVersion: number }> {
   const item = await c.get<{
     fulfilled_by: string | null;
     source_id: string;
@@ -181,7 +183,7 @@ async function checkFulfilledItem(
   if (item.source_administered_on > administeredOn) {
     throw validationFailed({ fulfillsDueItemId: [NOT_BEFORE] });
   }
-  return { sourceId: item.source_id, sourceVersion: item.source_version };
+  return { itemId, sourceId: item.source_id, sourceVersion: item.source_version };
 }
 
 /**
@@ -281,12 +283,14 @@ export function createVaccineRepository(
             );
           }
           if (closing !== undefined) {
-            await c.run(
+            const closed = await c.run(
               `UPDATE vaccine_due_items
                SET fulfilled_by_vaccination_id = ?, version = version + 1, updated_at = ?
-               WHERE owner_id = ? AND id = ?`,
-              [id, at, ownerId, dto.fulfillsDueItemId!],
+               WHERE owner_id = ? AND pet_id = ? AND id = ? AND fulfilled_by_vaccination_id IS NULL`,
+              [id, at, ownerId, pet.id, closing.itemId],
             );
+            // Rolls the whole write back if the item changed since it was checked.
+            if (closed.changes !== 1) throw notFound();
           }
           await recordChange(c, deps, {
             ownerId,

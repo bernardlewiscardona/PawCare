@@ -3,6 +3,7 @@ import type { Database } from '../database';
 import { DataError } from '../errors';
 import { INVALID } from '../shape';
 import { addOtherOwnerPet, openReadyTestData } from '../testing/test-data';
+import type { CreateVaccinationInput } from '../types';
 import { createVaccineRepository } from './vaccine-repository';
 
 const ALREADY_CLOSED = 'This due date is already closed. Choose another one.';
@@ -52,14 +53,14 @@ async function setup() {
           [dueId],
         ))!,
     );
-  const close = (extra: Record<string, unknown> = {}) =>
+  const close = (extra: Partial<CreateVaccinationInput> = {}) =>
     data.vaccines.create({
       petId: pet.id,
       vaccineName: 'Rabies',
       administeredOn: '2026-11-20',
       fulfillsDueItemId: dueId,
       ...extra,
-    } as never);
+    });
   return { ...data, pet, first, dueId, rows, close };
 }
 
@@ -130,7 +131,7 @@ describe('closing a due item when recording a vaccine', () => {
       vaccineName: 'FVRCP',
       administeredOn: '2026-11-22',
       fulfillsDueItemId: future.nextDue!.id,
-    } as never);
+    });
     expect(early.fulfills).toMatchObject({ dueOn: '2027-03-01' });
   });
 
@@ -140,10 +141,11 @@ describe('closing a due item when recording a vaccine', () => {
     expect(same.fulfills!.vaccinationId).toBe(t.first.id);
 
     const u = await setup();
+    const baseline = await u.rows(u.db);
     const before = await rejection(u.close({ administeredOn: '2025-10-31' }));
     expect(before.code).toBe('VALIDATION_FAILED');
     expect(fieldsOf(before).fulfillsDueItemId).toEqual([NOT_BEFORE]);
-    expect((await u.rows(u.db)).fulfilled).toBeNull();
+    expect(await u.rows(u.db)).toEqual(baseline);
   });
 
   it('rejects an item that is already closed, leaving everything unchanged', async () => {
@@ -166,7 +168,7 @@ describe('closing a due item when recording a vaccine', () => {
         vaccineName: 'Rabies',
         administeredOn: '2026-11-20',
         fulfillsDueItemId: t.dueId,
-      } as never),
+      }),
     );
     expect(wrongPet.code).toBe('NOT_FOUND');
 
@@ -209,15 +211,42 @@ describe('closing a due item when recording a vaccine', () => {
     expect(after).toEqual(baseline);
   });
 
-  it('rejects a malformed fulfillsDueItemId', async () => {
+  it('rejects a non-string fulfillsDueItemId, and answers NOT_FOUND for a malformed one', async () => {
     const t = await setup();
     const baseline = await t.rows(t.db);
-    for (const bad of [42, 'not-a-uuid']) {
-      const e = await rejection(t.close({ fulfillsDueItemId: bad }));
-      expect(e.code).toBe('VALIDATION_FAILED');
-      expect(fieldsOf(e).fulfillsDueItemId).toEqual([INVALID]);
-    }
+    const e = await rejection(t.close({ fulfillsDueItemId: 42 as never }));
+    expect(e.code).toBe('VALIDATION_FAILED');
+    expect(fieldsOf(e).fulfillsDueItemId).toEqual([INVALID]);
+    const malformed = await rejection(t.close({ fulfillsDueItemId: 'not-a-uuid' }));
+    expect(malformed.code).toBe('NOT_FOUND');
     expect(await t.rows(t.db)).toEqual(baseline);
+  });
+
+  it('leaves everything unchanged when a write fails after the vaccination is inserted', async () => {
+    const t = await setup();
+    const counts = () =>
+      t.db.read(
+        async (c) => (await c.get<{ log: number }>('SELECT count(*) AS log FROM change_log'))!.log,
+      );
+    const baseline = await t.rows(t.db);
+    const logBefore = await counts();
+    // The same id every time: the record, then two change_log rows, so the second one collides
+    // after the vaccination and the due item update have been written.
+    const failing = createVaccineRepository(
+      t.db,
+      { ...t.deps, newId: () => '01900000-0000-7000-8000-0000000000aa' },
+      t.ownerId,
+    );
+    await expect(
+      failing.create({
+        petId: t.pet.id,
+        vaccineName: 'Rabies',
+        administeredOn: '2026-11-20',
+        fulfillsDueItemId: t.dueId,
+      }),
+    ).rejects.toThrow();
+    expect(await t.rows(t.db)).toEqual(baseline);
+    expect(await counts()).toBe(logBefore);
   });
 
   it('asks before saving a same-day duplicate, and closes only once confirmed', async () => {

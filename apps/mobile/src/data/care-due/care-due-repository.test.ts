@@ -3,6 +3,7 @@ import { ErrorCode } from '@pawcare/core';
 import { DataError } from '../errors';
 import { createPrescriptionRepository } from '../prescriptions/prescription-repository';
 import { createDoseRepository } from '../doses/dose-repository';
+import { createVaccineRepository } from '../vaccines/vaccine-repository';
 import { createRemindersRepository } from '../reminders/reminders-repository';
 import type { SqlValue } from '../sql';
 import { addOtherOwnerPet, openReadyTestData } from '../testing/test-data';
@@ -162,6 +163,42 @@ describe('careDue.list', () => {
     const b = await t.rx({ medicationName: 'Cerenia' });
     const rows = (await t.careDue.list()).data.filter((i) => i.kind === 'OVERDUE_DOSES');
     expect(rows.map((r) => r.id).sort()).toEqual([a.id, b.id].sort());
+    expect(rows.map((r) => r.kind === 'OVERDUE_DOSES' && r.count)).toEqual([4, 4]);
+  });
+
+  it("uses the owner's zone for vaccines, not UTC", async () => {
+    // 01:00 on 5 Dec in Manila, but still 4 Dec in UTC.
+    const late = '2026-12-04T17:00:00.000Z';
+    const t = await setup(late);
+    await t.vaccine('2026-12-04');
+    await t.vaccine('2026-12-05');
+    expect(shape((await t.careDue.list()).data)).toEqual([
+      'VACCINE_DUE 2026-12-04 OVERDUE',
+      'VACCINE_DUE 2026-12-05 TODAY',
+    ]);
+    const vaccines = createVaccineRepository(
+      t.db,
+      { ...t.deps, now: () => new Date(late) },
+      t.ownerId,
+    );
+    const open = await vaccines.listOpenDueItems(t.pet.id);
+    expect(open.map((i) => [i.dueOn, i.overdue])).toEqual([
+      ['2026-12-04', true],
+      ['2026-12-05', false],
+    ]);
+  });
+
+  it('lists every open due item of the same vaccine, on one pet and on two', async () => {
+    const t = await setup();
+    const rex = await t.pets.create({ name: 'Rex', species: 'DOG' });
+    const give = (petId: string, administeredOn: string, nextDueOn: string) =>
+      t.vaccines.create({ petId, vaccineName: 'Rabies', administeredOn, nextDueOn });
+    const a = await give(t.pet.id, '2026-10-01', '2026-12-10');
+    const b = await give(t.pet.id, '2026-10-02', '2026-12-12');
+    const c = await give(rex.id, '2026-10-01', '2026-12-10');
+    const ids = (await t.careDue.list()).data.map((i) => i.id);
+    expect(ids).toHaveLength(3);
+    expect(ids).toEqual(expect.arrayContaining([a.nextDue!.id, b.nextDue!.id, c.nextDue!.id]));
   });
 
   describe('exclusions', () => {
@@ -227,7 +264,7 @@ describe('careDue.list', () => {
         vaccineName: 'Booster',
         administeredOn: '2026-12-02',
         fulfillsDueItemId: t.v1.nextDue!.id,
-      } as never);
+      });
       expect((await t.careDue.list()).data.map((i) => i.id)).not.toContain(t.v1.nextDue!.id);
     });
   });
@@ -267,6 +304,18 @@ describe('careDue.list', () => {
   });
 
   describe('paging', () => {
+    it('defaults to 20 rows a page', async () => {
+      const t = await setup();
+      for (let day = 6; day <= 26; day += 1)
+        await t.vaccine(`2026-12-${String(day).padStart(2, '0')}`);
+      const first = await t.careDue.list();
+      expect(first.data).toHaveLength(20);
+      expect(first.nextCursor).toBe(first.data[19]!.id);
+      const second = await t.careDue.list({ cursor: first.nextCursor! });
+      expect(second.data).toHaveLength(1);
+      expect(second.nextCursor).toBeNull();
+    });
+
     it('pages with the last id as cursor', async () => {
       const { careDue } = await scenario();
       const all = (await careDue.list()).data;
@@ -300,6 +349,18 @@ describe('careDue.list', () => {
       const error = await failure(careDue.list({ nope: 1 } as never));
       expect(error.code).toBe(ErrorCode.VALIDATION_FAILED);
     });
+
+    it.each([{ petId: 5 }, { limit: '2' }, { cursor: 5 }])(
+      'rejects a wrongly typed query %j',
+      async (query) => {
+        const { careDue, failure } = await scenario();
+        const error = await failure(careDue.list(query as never));
+        expect(error.code).toBe(ErrorCode.VALIDATION_FAILED);
+        expect(error.details).toMatchObject({
+          fields: { [Object.keys(query)[0]!]: expect.any(Array) },
+        });
+      },
+    );
   });
 
   describe('pet filter', () => {

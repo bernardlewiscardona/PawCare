@@ -1,6 +1,5 @@
 import type { FieldErrors } from '@pawcare/core';
 import { validationFailed } from '../errors';
-import { UUID } from '../paging';
 import { INVALID, REQUIRED, asRecord, rejectUnknown } from '../shape';
 import type { CreateVaccinationInput } from '../types';
 
@@ -29,10 +28,8 @@ export function parseCreateVaccinationInput(input: unknown): CreateVaccinationIn
   for (const field of ['providerName', 'batchLabel', 'nextDueOn']) {
     if (record[field] !== undefined && typeof record[field] !== 'string') errors[field] = [INVALID];
   }
-  if (
-    record.fulfillsDueItemId !== undefined &&
-    !(typeof record.fulfillsDueItemId === 'string' && UUID.test(record.fulfillsDueItemId))
-  ) {
+  // A string that is not a UUID is simply an unknown due date (`NOT_FOUND` in the repository).
+  if (record.fulfillsDueItemId !== undefined && typeof record.fulfillsDueItemId !== 'string') {
     errors.fulfillsDueItemId = [INVALID];
   }
   for (const field of ['confirmSimilar', 'confirmBeforeBirth']) {
