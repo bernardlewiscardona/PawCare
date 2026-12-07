@@ -3,7 +3,8 @@ import type { DataDeps } from './deps';
 
 export interface ChangeEntry {
   ownerId: string;
-  entityType: 'owner' | 'pet' | 'care_record' | 'reminder_preferences' | 'dose_log';
+  entityType:
+    'owner' | 'pet' | 'care_record' | 'reminder_preferences' | 'dose_log' | 'custom_reminder';
   entityId: string;
   entityVersion: number;
   action: string;
