@@ -182,8 +182,8 @@ at app start); the list never generates doses itself.
 
 ### Closing a due item (`vaccines.create` with `fulfillsDueItemId`)
 
-Shape: `fulfillsDueItemId` optional string; not a UUID → `VALIDATION_FAILED` on it (as other id
-fields). Checked after the field rules and before the warnings, in the same write as the insert;
+Shape: `fulfillsDueItemId` optional string; a non-string → `VALIDATION_FAILED` on it; a string that isn't a UUID →
+`NOT_FOUND` (malformed ids are unknown ids, as in VC-03). Checked after the field rules and before the warnings, in the same write as the insert;
 the write's table list already includes `vaccine_due_items`. Every call re-checks everything: a
 second submit after a "Save anyway?" warning (`confirmSimilar`, `confirmBeforeBirth`) runs all
 checks again in its own write, and nothing is held between the two calls (writes are serialized,

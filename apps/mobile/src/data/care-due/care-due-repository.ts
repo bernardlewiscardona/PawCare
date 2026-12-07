@@ -4,11 +4,12 @@ import {
   isDoseOverdue,
   localClockTime,
   localDate,
+  nextLocalMidnight,
   prescriptionLifecycle,
   vaccineDueGroup,
   type CareDueGroup,
 } from '@pawcare/core';
-import { ownerToday, readOwnedPetId } from '../care-records/care-record';
+import { readOwnedPetId } from '../care-records/care-record';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
 import { notFound } from '../errors';
@@ -88,7 +89,12 @@ export function createCareDueRepository(
           petId = await readOwnedPetId(c, ownerId, query.petId);
           if (petId === undefined) throw notFound();
         }
-        const today = await ownerToday(c, ownerId, deps);
+        // One instant for the whole list: the vaccine "today" comes from the same `now` as the doses.
+        const owner = await c.get<{ time_zone: string }>(
+          'SELECT time_zone FROM owners WHERE id = ?',
+          [ownerId],
+        );
+        const today = localDate(owner!.time_zone, now);
         const rows: Sortable[] = [];
 
         const dueRows = await c.all<DueRow>(
@@ -122,8 +128,9 @@ export function createCareDueRepository(
           });
         }
 
-        // Every unlogged, valid dose of an owned FIXED_DAILY prescription; the per-prescription
-        // zone rules (today, lifecycle) run below, in TypeScript.
+        // Every unlogged, valid dose of an active FIXED_DAILY prescription up to a coarse bound
+        // (26 h covers the end of the local day in any zone); the per-prescription zone rules
+        // (today, lifecycle) run below, once per zone.
         const doseRows = await c.all<DoseRow>(
           `SELECT o.id, o.prescription_id, r.pet_id, pet.name AS pet_name,
                   p.medication_name, p.time_zone, p.starts_on, p.ends_on, p.stopped_at,
@@ -133,29 +140,36 @@ export function createCareDueRepository(
            JOIN care_records r ON r.owner_id = p.owner_id AND r.id = p.record_id
            JOIN pets pet ON pet.owner_id = r.owner_id AND pet.id = r.pet_id
            WHERE o.owner_id = ? AND o.invalidated_at IS NULL
-             AND p.schedule_mode = 'FIXED_DAILY'
+             AND p.schedule_mode = 'FIXED_DAILY' AND p.stopped_at IS NULL
+             AND o.scheduled_at_utc < ?
              AND r.status = 'ACTIVE' AND pet.archived_at IS NULL
              AND NOT EXISTS (
                SELECT 1 FROM dose_logs l
                WHERE l.owner_id = o.owner_id AND l.dose_occurrence_id = o.id)
              AND (? IS NULL OR r.pet_id = ?)
            ORDER BY o.scheduled_at_utc, o.id`,
-          [ownerId, petId ?? null, petId ?? null],
+          [
+            ownerId,
+            new Date(now.getTime() + 26 * 3_600_000).toISOString(),
+            petId ?? null,
+            petId ?? null,
+          ],
         );
         const rxToday = new Map<string, string>();
+        const rxMidnight = new Map<string, string>();
         const overdue = new Map<string, Extract<CareDueItem, { kind: 'OVERDUE_DOSES' }>>();
         for (const row of doseRows) {
           let rxLocalToday = rxToday.get(row.time_zone);
           if (rxLocalToday === undefined) {
             rxLocalToday = localDate(row.time_zone, now);
             rxToday.set(row.time_zone, rxLocalToday);
+            rxMidnight.set(row.time_zone, nextLocalMidnight(row.time_zone, now));
           }
           const lifecycle = prescriptionLifecycle(
             { startsOn: row.starts_on, endsOn: row.ends_on, stoppedAt: row.stopped_at },
             rxLocalToday,
           );
           if (lifecycle !== 'ACTIVE') continue;
-          const scheduled = new Date(row.scheduled_at_utc);
           if (isDoseOverdue(row.scheduled_at_utc, now)) {
             const existing = overdue.get(row.prescription_id);
             if (existing) existing.count += 1;
@@ -174,10 +188,11 @@ export function createCareDueRepository(
                 timeZone: row.time_zone,
               });
             }
-          } else if (localDate(row.time_zone, scheduled) === rxLocalToday) {
+          } else if (row.scheduled_at_utc < rxMidnight.get(row.time_zone)!) {
+            // Not overdue and before the zone's next midnight: a dose later today.
             rows.push({
               date: rxLocalToday,
-              time: localClockTime(row.time_zone, scheduled),
+              time: localClockTime(row.time_zone, new Date(row.scheduled_at_utc)),
               item: {
                 kind: 'DOSE',
                 id: row.id,
