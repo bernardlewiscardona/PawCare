@@ -24,8 +24,7 @@ describe('vaccineSource', () => {
     const v = await vaccine('2026-12-20');
     expect(await desired()).toEqual([
       {
-        careRecordId: v.id,
-        kind: 'VACCINE',
+        source: { kind: 'VACCINE', id: v.id },
         occurrenceKey: `vaccine-due:${v.nextDue!.id}:2026-12-20`,
         plannedTrigger: '2026-12-13T01:00:00.000Z',
         lateTrigger: '2026-12-03T01:00:00.000Z',
@@ -158,6 +157,6 @@ describe('vaccineSource', () => {
       );
     });
     const mine = await vaccine('2026-12-21');
-    expect((await desired()).map((d) => d.careRecordId)).toEqual([mine.id]);
+    expect((await desired()).map((d) => d.source.id)).toEqual([mine.id]);
   });
 });

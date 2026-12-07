@@ -57,8 +57,7 @@ export const prescriptionSource: SourceAdapter = {
         ].filter((t): t is string => t !== null);
         const expiresAt = candidates.length > 0 ? candidates.sort()[0]! : null;
         return {
-          careRecordId: row.prescription_id,
-          kind: 'PRESCRIPTION',
+          source: { kind: 'PRESCRIPTION', id: row.prescription_id },
           occurrenceKey: `dose:${row.id}`,
           plannedTrigger: row.scheduled_at_utc,
           lateTrigger: null,

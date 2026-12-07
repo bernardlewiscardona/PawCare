@@ -3,6 +3,7 @@ import type { DataDeps } from '../deps';
 import type { ReconcileResult, SourceCheck } from '../types';
 import { reconcile } from './reconcile';
 import type { SourceAdapter } from './source';
+import { customSource } from './custom-source';
 import { prescriptionSource } from './prescription-source';
 import { vaccineSource } from './vaccine-source';
 
@@ -23,13 +24,14 @@ const CURRENT_VERSION =
   's.owner_id = o.owner_id AND s.id = o.schedule_id AND s.schedule_version = o.schedule_version';
 const VACCINE_KEY = /^vaccine-due:([^:]+):(\d{4}-\d{2}-\d{2})$/;
 const DOSE_KEY = /^dose:([0-9a-f-]{36})$/;
+const CUSTOM_KEY = /^custom:([0-9a-f-]{36}):(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2})?$/;
 const marks = (n: number) => Array.from({ length: n }, () => '?').join(', ');
 
 export function createRemindersRepository(
   db: Database,
   deps: DataDeps,
   ownerId: string,
-  adapters: readonly SourceAdapter[] = [vaccineSource, prescriptionSource],
+  adapters: readonly SourceAdapter[] = [vaccineSource, prescriptionSource, customSource],
 ): RemindersRepository {
   return {
     reconcile: () =>
@@ -107,17 +109,51 @@ export function createRemindersRepository(
     checkSource: async (occurrenceId) => {
       const unavailable: SourceCheck = { available: false };
       const occ = await db.read((c) =>
-        c.get<{ occurrence_key: string; care_record_id: string; kind: string }>(
-          `SELECT o.occurrence_key AS occurrence_key, s.care_record_id AS care_record_id,
-                  s.care_record_kind AS kind
+        c.get<{ occurrence_key: string; source_id: string; kind: string }>(
+          `SELECT o.occurrence_key AS occurrence_key,
+                  COALESCE(s.care_record_id, s.custom_reminder_id) AS source_id,
+                  CASE WHEN s.custom_reminder_id IS NOT NULL THEN 'CUSTOM'
+                       ELSE s.care_record_kind END AS kind
              FROM reminder_occurrences o
              JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
             WHERE o.owner_id = ? AND o.id = ? AND o.state IN ('PENDING', 'AVAILABLE')
-              AND s.care_record_kind IN ('VACCINE', 'PRESCRIPTION')`,
+              AND (s.care_record_kind IN ('VACCINE', 'PRESCRIPTION')
+                   OR s.custom_reminder_id IS NOT NULL)`,
           [ownerId, occurrenceId],
         ),
       );
       if (!occ) return unavailable;
+
+      if (occ.kind === 'CUSTOM') {
+        const key = CUSTOM_KEY.exec(occ.occurrence_key);
+        if (!key || key[1] !== occ.source_id) return unavailable;
+        const row = await db.read((c) =>
+          c.get<{ pet_id: string; recurrence: string; start_date: string; ends_on: string | null }>(
+            `SELECT cr.pet_id AS pet_id, cr.recurrence AS recurrence,
+                    substr(cr.starts_at_local, 1, 10) AS start_date, cr.ends_on AS ends_on
+               FROM custom_reminders cr
+               JOIN reminder_schedules s ON s.owner_id = cr.owner_id AND s.custom_reminder_id = cr.id
+               JOIN pets p ON p.owner_id = cr.owner_id AND p.id = cr.pet_id
+              WHERE cr.owner_id = ? AND cr.id = ? AND cr.enabled = 1
+                AND s.suppressed_by_archive = 0 AND p.archived_at IS NULL`,
+            [ownerId, occ.source_id],
+          ),
+        );
+        if (!row) return unavailable;
+        // A daily key is a date within [start date, endsOn], whatever today's window is.
+        const date = key[2]!;
+        const daily = key[3] === undefined;
+        if (daily !== (row.recurrence === 'DAILY')) return unavailable;
+        if (daily && (date < row.start_date || (row.ends_on !== null && date > row.ends_on))) {
+          return unavailable;
+        }
+        return {
+          available: true,
+          kind: 'CUSTOM',
+          petId: row.pet_id,
+          customReminderId: occ.source_id,
+        };
+      }
 
       if (occ.kind === 'PRESCRIPTION') {
         const dose = DOSE_KEY.exec(occ.occurrence_key);
@@ -132,7 +168,7 @@ export function createRemindersRepository(
               WHERE d.owner_id = ? AND d.id = ? AND d.prescription_id = ?
                 AND d.invalidated_at IS NULL AND p.schedule_mode = 'FIXED_DAILY'
                 AND r.status = 'ACTIVE' AND pet.archived_at IS NULL`,
-            [ownerId, dose[1]!, occ.care_record_id],
+            [ownerId, dose[1]!, occ.source_id],
           ),
         );
         return row
@@ -158,7 +194,7 @@ export function createRemindersRepository(
               AND d.vaccination_id = ?
               AND d.fulfilled_by_vaccination_id IS NULL
               AND r.status = 'ACTIVE' AND p.archived_at IS NULL`,
-          [ownerId, match[1]!, match[2]!, occ.care_record_id],
+          [ownerId, match[1]!, match[2]!, occ.source_id],
         ),
       );
       return row

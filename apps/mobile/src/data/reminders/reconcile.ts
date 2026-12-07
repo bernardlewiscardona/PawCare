@@ -3,7 +3,7 @@ import { generateDoses } from './dose-generator';
 import { readReminderPreferences } from '../reminder-preferences/preferences-repository';
 import type { SqlConnection } from '../sql';
 import type { ReconcileResult } from '../types';
-import type { DesiredOccurrence, ReminderKind, SourceAdapter } from './source';
+import type { DesiredOccurrence, ReminderKind, SourceAdapter, SourceRef } from './source';
 
 const DELAYED_AFTER_MS = 15 * 60 * 1000;
 /** The spec's outage rule: a trigger missed by more than this is suppressed, never shown. */
@@ -40,8 +40,24 @@ interface Pass {
   expiries: Map<string, string>;
 }
 
-const sourceKey = (careRecordId: string, occurrenceKey: string) =>
-  `${careRecordId}\n${occurrenceKey}`;
+/** A source's identity, the same for what a source wants and for a stored schedule. */
+const sourceId = (source: SourceRef) => `${source.kind}:${source.id}`;
+
+const sourceKey = (source: SourceRef, occurrenceKey: string) =>
+  `${sourceId(source)}\n${occurrenceKey}`;
+
+/** The source a stored schedule belongs to; null for kinds no adapter produces yet. */
+function scheduleSourceRef(s: {
+  care_record_id: string | null;
+  care_record_kind: string | null;
+  custom_reminder_id: string | null;
+}): SourceRef | null {
+  if (s.custom_reminder_id !== null) return { kind: 'CUSTOM', id: s.custom_reminder_id };
+  if (s.care_record_id !== null && s.care_record_kind !== null) {
+    return { kind: s.care_record_kind as ReminderKind, id: s.care_record_id };
+  }
+  return null;
+}
 
 /**
  * One reconcile pass (design steps 1–5): turns what the sources want into stored occurrences,
@@ -74,31 +90,35 @@ export async function reconcile(
   // 0. (RM-02-RX) Keep prescriptions' future doses in step before any source reads them.
   await generateDoses(c, deps, ownerId, now);
 
-  // 2. Everything the sources want, grouped by the care record that owns the schedule.
-  const bySource = new Map<string, DesiredOccurrence[]>();
+  // 2. Everything the sources want, grouped by the source (care record or custom reminder) that
+  // owns the schedule.
+  const bySource = new Map<string, { source: SourceRef; items: DesiredOccurrence[] }>();
   for (const adapter of adapters) {
     for (const desired of await adapter.desired(c, ctx)) {
-      const group = bySource.get(desired.careRecordId) ?? [];
-      group.push(desired);
-      bySource.set(desired.careRecordId, group);
+      const id = sourceId(desired.source);
+      const group = bySource.get(id) ?? { source: desired.source, items: [] };
+      group.items.push(desired);
+      bySource.set(id, group);
       if (desired.expiresAt) {
-        pass.expiries.set(
-          sourceKey(desired.careRecordId, desired.occurrenceKey),
-          desired.expiresAt,
-        );
+        pass.expiries.set(sourceKey(desired.source, desired.occurrenceKey), desired.expiresAt);
       }
     }
   }
+  const kinds = [...new Set(adapters.map((a) => a.kind))];
+
+  // RM-03: an archived pet suppresses its custom schedules, even those with no pending rows
+  // (a start beyond the window, or every alert already fired), so a restore keeps them off.
+  if (kinds.includes('CUSTOM')) await suppressArchivedCustom(pass);
 
   // 3. Schedule each source; remember the keys a live schedule still wants.
   const wanted = new Set<string>();
-  for (const [careRecordId, items] of bySource) {
-    if (!(await scheduleSource(pass, careRecordId, items))) continue;
-    for (const item of items) wanted.add(sourceKey(careRecordId, item.occurrenceKey));
+  for (const { source, items } of bySource.values()) {
+    if (!(await scheduleSource(pass, source, items))) continue;
+    for (const item of items) wanted.add(sourceKey(source, item.occurrenceKey));
   }
 
   // 4. and 5.
-  await retireObsolete(pass, wanted, [...new Set(adapters.map((a) => a.kind))]);
+  await retireObsolete(pass, wanted, kinds);
   await deliverDue(pass);
   // A handoff only matters while its occurrence is pending.
   await c.run(
@@ -117,13 +137,14 @@ export async function reconcile(
  */
 async function scheduleSource(
   p: Pass,
-  careRecordId: string,
+  source: SourceRef,
   items: DesiredOccurrence[],
 ): Promise<boolean> {
   const schedule = await p.c.get<ScheduleRow>(
     `SELECT id, schedule_version, enabled, suppressed_by_archive
-       FROM reminder_schedules WHERE owner_id = ? AND care_record_id = ?`,
-    [p.ownerId, careRecordId],
+       FROM reminder_schedules
+      WHERE owner_id = ? AND ${source.kind === 'CUSTOM' ? 'custom_reminder_id' : 'care_record_id'} = ?`,
+    [p.ownerId, source.id],
   );
   // PF-04: a restored pet's reminders stay off until the owner recreates them.
   if (schedule && (schedule.enabled === 0 || schedule.suppressed_by_archive === 1)) return false;
@@ -186,12 +207,21 @@ async function scheduleSource(
   if (!schedule) {
     if (plan.length === 0) return true;
     const id = p.deps.newId();
-    await p.c.run(
-      `INSERT INTO reminder_schedules
-         (id, owner_id, care_record_id, care_record_kind, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [id, p.ownerId, careRecordId, items[0]!.kind, p.now, p.now],
-    );
+    if (source.kind === 'CUSTOM') {
+      // `customReminders.create` writes this row; a missing one is made here all the same.
+      await p.c.run(
+        `INSERT INTO reminder_schedules (id, owner_id, custom_reminder_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        [id, p.ownerId, source.id, p.now, p.now],
+      );
+    } else {
+      await p.c.run(
+        `INSERT INTO reminder_schedules
+           (id, owner_id, care_record_id, care_record_kind, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [id, p.ownerId, source.id, source.kind, p.now, p.now],
+      );
+    }
     for (const entry of plan) await insertOccurrence(p, id, 1, entry);
     return true;
   }
@@ -260,25 +290,59 @@ async function retireObsolete(
   wanted: ReadonlySet<string>,
   kinds: readonly ReminderKind[],
 ): Promise<void> {
-  if (kinds.length === 0) return;
-  const rows = await p.c.all<{
-    id: string;
-    occurrence_key: string;
-    schedule_id: string;
-    care_record_id: string;
-    archived_at: string | null;
-  }>(
-    `SELECT o.id, o.occurrence_key, s.id AS schedule_id, s.care_record_id, pet.archived_at
+  const careKinds = kinds.filter((k) => k !== 'CUSTOM');
+  if (careKinds.length > 0) {
+    const rows = await p.c.all<RetireRow>(
+      `SELECT o.id, o.occurrence_key, s.id AS schedule_id, s.care_record_id AS source_id,
+              s.care_record_kind AS kind, pet.archived_at
+         FROM reminder_occurrences o
+         JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
+         JOIN care_records r ON r.owner_id = s.owner_id AND r.id = s.care_record_id
+         JOIN pets pet ON pet.owner_id = r.owner_id AND pet.id = r.pet_id
+        WHERE o.owner_id = ? AND o.state = 'PENDING'
+          AND s.care_record_kind IN (${careKinds.map(() => '?').join(', ')})`,
+      [p.ownerId, ...careKinds],
+    );
+    await retireRows(p, wanted, rows);
+  }
+  if (kinds.includes('CUSTOM')) await retireRows(p, wanted, await readRetirableCustom(p));
+}
+
+interface RetireRow {
+  id: string;
+  occurrence_key: string;
+  schedule_id: string;
+  source_id: string;
+  kind: ReminderKind;
+  archived_at: string | null;
+}
+
+/**
+ * RM-03: pending custom occurrences whose trigger is still ahead. A passed one (the OS may have
+ * shown it) is left to step 5 even if the reminder was moved or disabled, so it reaches the inbox
+ * instead of being canceled. Vaccines and prescriptions keep RM-02's rule.
+ */
+function readRetirableCustom(p: Pass): Promise<RetireRow[]> {
+  return p.c.all<RetireRow>(
+    `SELECT o.id, o.occurrence_key, s.id AS schedule_id, s.custom_reminder_id AS source_id,
+            'CUSTOM' AS kind, pet.archived_at
        FROM reminder_occurrences o
        JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
-       JOIN care_records r ON r.owner_id = s.owner_id AND r.id = s.care_record_id
-       JOIN pets pet ON pet.owner_id = r.owner_id AND pet.id = r.pet_id
-      WHERE o.owner_id = ? AND o.state = 'PENDING'
-        AND s.care_record_kind IN (${kinds.map(() => '?').join(', ')})`,
-    [p.ownerId, ...kinds],
+       JOIN custom_reminders cr ON cr.owner_id = s.owner_id AND cr.id = s.custom_reminder_id
+       JOIN pets pet ON pet.owner_id = cr.owner_id AND pet.id = cr.pet_id
+      WHERE o.owner_id = ? AND o.state = 'PENDING' AND o.trigger_at_utc > ?`,
+    [p.ownerId, p.now],
   );
+}
+
+/** Unwanted rows: an archived pet suppresses them (and flags the schedule), anything else cancels. */
+async function retireRows(
+  p: Pass,
+  wanted: ReadonlySet<string>,
+  rows: readonly RetireRow[],
+): Promise<void> {
   for (const row of rows) {
-    if (wanted.has(sourceKey(row.care_record_id, row.occurrence_key))) continue;
+    if (wanted.has(sourceKey({ kind: row.kind, id: row.source_id }, row.occurrence_key))) continue;
     if (row.archived_at === null) {
       await setState(p, row.id, 'CANCELED');
       p.result.canceled += 1;
@@ -295,6 +359,20 @@ async function retireObsolete(
   }
 }
 
+/** RM-03: flags every custom schedule whose pet is archived (see the call in `reconcile`). */
+async function suppressArchivedCustom(p: Pass): Promise<void> {
+  await p.c.run(
+    `UPDATE reminder_schedules
+        SET suppressed_by_archive = 1, version = version + 1, updated_at = ?
+      WHERE owner_id = ? AND suppressed_by_archive = 0
+        AND custom_reminder_id IN
+          (SELECT cr.id FROM custom_reminders cr
+             JOIN pets pet ON pet.owner_id = cr.owner_id AND pet.id = cr.pet_id
+            WHERE cr.owner_id = ? AND pet.archived_at IS NOT NULL)`,
+    [p.now, p.ownerId, p.ownerId],
+  );
+}
+
 /**
  * Step 5: passed triggers reach the inbox, in this order: expired (a dose whose next dose is due)
  * → suppressed, even if the OS was handed it (Expo drops triggers that passed while the phone was
@@ -306,9 +384,12 @@ async function deliverDue(p: Pass): Promise<void> {
     trigger_at_utc: string;
     handed: string | null;
     care_record_id: string | null;
+    care_record_kind: string | null;
+    custom_reminder_id: string | null;
     occurrence_key: string;
   }>(
-    `SELECT o.id, o.trigger_at_utc, h.occurrence_id AS handed, s.care_record_id, o.occurrence_key
+    `SELECT o.id, o.trigger_at_utc, h.occurrence_id AS handed, s.care_record_id,
+            s.care_record_kind, s.custom_reminder_id, o.occurrence_key
        FROM reminder_occurrences o
        JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
        LEFT JOIN notification_handoffs h ON h.owner_id = o.owner_id AND h.occurrence_id = o.id
@@ -317,10 +398,9 @@ async function deliverDue(p: Pass): Promise<void> {
   );
   const nowMs = Date.parse(p.now);
   for (const row of rows) {
+    const source = scheduleSourceRef(row);
     const expiresAt =
-      row.care_record_id === null
-        ? undefined
-        : p.expiries.get(sourceKey(row.care_record_id, row.occurrence_key));
+      source === null ? undefined : p.expiries.get(sourceKey(source, row.occurrence_key));
     if (expiresAt !== undefined && expiresAt <= p.now) {
       await setState(p, row.id, 'SUPPRESSED');
       p.result.suppressed += 1;
