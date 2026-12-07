@@ -24,7 +24,8 @@ MR-02,Attach medical documents,User Story,MR,High,Proposed,FN-01 MR-01,docs/spec
 MR-03,Browse the unified pet health timeline,User Story,MR,High,In Review,MR-01 VC-01 VC-02,docs/spec/epics/MR.md
 MR-03-APP,Health timeline screen on the phone data layer,Task,MR,High,Proposed,MR-03 LOCAL-01,docs/spec/epics/MR.md
 MR-03-AP,Appointment entries in the health timeline,Task,MR,High,Proposed,MR-03 AP-05,docs/spec/epics/MR.md
-MR-04,Correct or void a medical event,User Story,MR,High,Proposed,MR-01 MR-03,docs/spec/epics/MR.md
+MR-04,Correct or void a medical event,User Story,MR,High,In Review,MR-01 MR-03,docs/spec/epics/MR.md
+MR-04-APP,Medical event edit and void screens on the phone data layer,Task,MR,High,Proposed,MR-04 LOCAL-01,docs/spec/epics/MR.md
 VC-01,Record an administered vaccine,User Story,VC,High,Done,PF-02,docs/spec/epics/VC.md
 VC-01-APP,Vaccine screens on the phone data layer,Task,VC,High,Proposed,VC-01 LOCAL-01,docs/spec/epics/VC.md
 VC-02,Record a prescription and owner-entered schedule,User Story,VC,High,Done,PF-02 RM-01 RM-02,docs/spec/epics/VC.md
