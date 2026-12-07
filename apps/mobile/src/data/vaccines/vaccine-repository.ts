@@ -218,6 +218,24 @@ async function checkWarnings(
   if (Object.keys(warnings).length > 0) throw confirmationRequired(warnings);
 }
 
+/**
+ * The owner's vaccinations with these IDs (any status), by ID; for the timeline (MR-03). `today`
+ * is the owner's local date, as in `get`.
+ */
+export async function readVaccinations(
+  c: SqlConnection,
+  ownerId: string,
+  ids: string[],
+  today: string,
+): Promise<Map<string, Vaccination>> {
+  if (ids.length === 0) return new Map();
+  const rows = await c.all<VaccinationRow>(
+    `${SELECT_VACCINATION} WHERE r.owner_id = ? AND r.id IN (${ids.map(() => '?').join(', ')})`,
+    [ownerId, ...ids],
+  );
+  return new Map(rows.map((row) => [row.id, toVaccination(row, today)]));
+}
+
 async function readVaccination(c: SqlConnection, ownerId: string, id: string) {
   return c.get<VaccinationRow>(`${SELECT_VACCINATION} WHERE r.owner_id = ? AND r.id = ?`, [
     ownerId,
