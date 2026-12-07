@@ -390,3 +390,51 @@ export interface CareDuePage {
   data: CareDueItem[];
   nextCursor: string | null;
 }
+
+/** MR-03: the record kinds on the health timeline (appointments join in `MR-03-AP`). */
+export type TimelineKind = 'MEDICAL' | 'VACCINE' | 'PRESCRIPTION';
+
+/**
+ * One care record on a pet's health timeline. `kind` + `id` are its identity and its link: open it
+ * with `medical.get`, `vaccines.get` or `prescriptions.get`. `date` is the record's date (date
+ * only; no time is invented). `record` is exactly what that `get` returns, status included.
+ */
+export type TimelineEntry =
+  | {
+      kind: 'MEDICAL';
+      id: string;
+      petId: string;
+      date: string;
+      title: string;
+      record: MedicalEvent;
+    }
+  | { kind: 'VACCINE'; id: string; petId: string; date: string; title: string; record: Vaccination }
+  | {
+      kind: 'PRESCRIPTION';
+      id: string;
+      petId: string;
+      date: string;
+      title: string;
+      record: Prescription;
+    };
+
+export interface TimelineQuery {
+  petId: string;
+  /** One kind; omitted lists every kind. */
+  kind?: TimelineKind;
+  /** `YYYY-MM-DD`, inclusive. */
+  from?: string;
+  /** `YYYY-MM-DD`, inclusive; not before `from`. */
+  to?: string;
+  /** Adds voided records in their place. Default `false`. */
+  includeVoided?: boolean;
+  /** 1–100, default 20. */
+  limit?: number;
+  /** The previous page's `nextCursor`. */
+  cursor?: string;
+}
+
+export interface TimelinePage {
+  data: TimelineEntry[];
+  nextCursor: string | null;
+}
