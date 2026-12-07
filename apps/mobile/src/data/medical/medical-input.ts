@@ -1,7 +1,11 @@
 import { MAX_INT4, MEDICAL_EVENT_TYPES, type FieldErrors } from '@pawcare/core';
 import { validationFailed } from '../errors';
 import { CHOOSE_EVENT_TYPE, INVALID, REQUIRED, VERSION, asRecord, rejectUnknown } from '../shape';
-import type { CreateMedicalEventInput, UpdateMedicalEventInput } from '../types';
+import type {
+  CreateMedicalEventInput,
+  UpdateMedicalEventInput,
+  VoidMedicalEventInput,
+} from '../types';
 
 const ALLOWED = [
   'petId',
@@ -74,4 +78,16 @@ export function parseUpdateMedicalEventInput(input: unknown): UpdateMedicalEvent
   }
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as UpdateMedicalEventInput;
+}
+
+/** Checks the shape of a void (MR-04); the reason's length rule runs afterwards. */
+export function parseVoidMedicalEventInput(input: unknown): VoidMedicalEventInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['id', 'version', 'reason'], errors);
+  checkIdAndVersion(record, errors);
+  if (record.reason === undefined) errors.reason = [REQUIRED];
+  else if (typeof record.reason !== 'string') errors.reason = [INVALID];
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as VoidMedicalEventInput;
 }

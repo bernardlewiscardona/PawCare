@@ -4,6 +4,7 @@ import {
   normalizeMedicalNotes,
   normalizeMedicalTitle,
   normalizeProviderName,
+  normalizeVoidReason,
   type FieldErrors,
   type RuleError,
 } from '@pawcare/core';
@@ -18,6 +19,7 @@ import {
   readActivePet,
   readEditableCareRecord,
   readOwnedPetId,
+  voidCareRecord,
   type EditableCareRecord,
 } from '../care-records/care-record';
 import { UUID, badCursor, parsePageQuery } from '../paging';
@@ -27,8 +29,13 @@ import type {
   MedicalEvent,
   MedicalEventPage,
   UpdateMedicalEventInput,
+  VoidMedicalEventInput,
 } from '../types';
-import { parseCreateMedicalEventInput, parseUpdateMedicalEventInput } from './medical-input';
+import {
+  parseCreateMedicalEventInput,
+  parseUpdateMedicalEventInput,
+  parseVoidMedicalEventInput,
+} from './medical-input';
 
 export interface MedicalRepository {
   /** Records an owner-entered medical event: parent, subtype and change log in one write. */
@@ -40,6 +47,11 @@ export interface MedicalRepository {
    * The date rules run only when the date changes. Nothing changed → the record as it is.
    */
   update(input: UpdateMedicalEventInput): Promise<MedicalEvent>;
+  /**
+   * Voids an ACTIVE event with a 1–500 character reason (MR-04). It leaves active lists and stays
+   * readable through `get` and `includeVoided`. Same error order as `update`; voiding can't be undone.
+   */
+  void(input: VoidMedicalEventInput): Promise<MedicalEvent>;
   /** Any status, archived pets included. Unknown or another owner's → `NOT_FOUND`. */
   get(id: string): Promise<MedicalEvent>;
   /**
@@ -301,6 +313,34 @@ export function createMedicalRepository(
           entityVersion: record.version + 1,
           action: 'medical_event.updated',
           fields,
+        });
+        return readEvent(c, record.id);
+      });
+    },
+
+    async void(rawInput) {
+      const dto = parseVoidMedicalEventInput(rawInput);
+      return db.write(['care_records', 'change_log'], async (c) => {
+        const { record, current } = await readForChange(c, dto.id, dto.version);
+        const reason = normalizeVoidReason(dto.reason);
+        if (isRuleError(reason)) throw validationFailed({ reason: [reason.error] });
+
+        const at = deps.now().toISOString();
+        const changes = await voidCareRecord(c, {
+          ownerId,
+          id: record.id,
+          version: dto.version,
+          reason,
+          at,
+        });
+        if (changes === 0) throw conflict(CONFLICT_MESSAGE, current);
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'care_record',
+          entityId: record.id,
+          entityVersion: record.version + 1,
+          action: 'medical_event.voided',
+          fields: ['status', 'voidReason'],
         });
         return readEvent(c, record.id);
       });

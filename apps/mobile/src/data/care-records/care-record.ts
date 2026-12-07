@@ -105,3 +105,21 @@ export async function readEditableCareRecord(
     [ownerId, id, kind],
   );
 }
+
+/**
+ * Voids an ACTIVE care record at `version` (MR-04; reused by VC-01-EDIT and VC-02-EDIT): status,
+ * reason, `voided_at`, `version + 1` and `updated_at` in one statement. Returns the rows changed;
+ * 0 means it was voided or changed meanwhile. The caller logs the change.
+ */
+export async function voidCareRecord(
+  c: SqlConnection,
+  row: { ownerId: string; id: string; version: number; reason: string; at: string },
+): Promise<number> {
+  const { changes } = await c.run(
+    `UPDATE care_records
+     SET status = 'VOIDED', void_reason = ?, voided_at = ?, version = version + 1, updated_at = ?
+     WHERE owner_id = ? AND id = ? AND version = ? AND status = 'ACTIVE'`,
+    [row.reason, row.at, row.at, row.ownerId, row.id, row.version],
+  );
+  return changes;
+}
