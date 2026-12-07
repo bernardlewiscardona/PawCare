@@ -173,6 +173,22 @@ function normalizePrescription(dto: CreatePrescriptionInput): PrescriptionFields
   return fields;
 }
 
+/** The owner's prescriptions with these IDs (any status), by ID; for the timeline (MR-03). */
+export async function readPrescriptions(
+  c: SqlConnection,
+  ownerId: string,
+  ids: string[],
+  now: Date,
+): Promise<Map<string, Prescription>> {
+  if (ids.length === 0) return new Map();
+  const rows = await c.all<PrescriptionRow>(
+    `${SELECT_PRESCRIPTION} WHERE r.owner_id = ? AND r.id IN (${ids.map(() => '?').join(', ')})`,
+    [ownerId, ...ids],
+  );
+  const prescriptions = await toPrescriptions(c, ownerId, rows, now);
+  return new Map(prescriptions.map((p) => [p.id, p]));
+}
+
 async function readRows(c: SqlConnection, ownerId: string, id: string): Promise<PrescriptionRow[]> {
   return c.all<PrescriptionRow>(`${SELECT_PRESCRIPTION} WHERE r.owner_id = ? AND r.id = ?`, [
     ownerId,

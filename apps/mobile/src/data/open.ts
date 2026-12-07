@@ -7,6 +7,7 @@ import { createPetRepository, type PetRepository } from './pets/pet-repository';
 import { createMedicalRepository, type MedicalRepository } from './medical/medical-repository';
 import { createVaccineRepository, type VaccineRepository } from './vaccines/vaccine-repository';
 import { createCareDueRepository, type CareDueRepository } from './care-due/care-due-repository';
+import { createTimelineRepository, type TimelineRepository } from './timeline/timeline-repository';
 import { createDoseRepository, type DoseRepository } from './doses/dose-repository';
 import {
   createPrescriptionRepository,
@@ -56,6 +57,7 @@ export interface PawCareData {
   prescriptions: PrescriptionRepository;
   doses: DoseRepository;
   careDue: CareDueRepository;
+  timeline: TimelineRepository;
   reminderPreferences: ReminderPreferencesRepository;
   reminders: RemindersRepository;
   subscribe: Database['subscribe'];
@@ -206,6 +208,7 @@ export async function openPawCareData(env: OpenEnv): Promise<OpenResult> {
         prescriptions: createPrescriptionRepository(db, deps, ownerId),
         doses: createDoseRepository(db, deps, ownerId),
         careDue: createCareDueRepository(db, deps, ownerId),
+        timeline: createTimelineRepository(db, deps, ownerId),
         reminderPreferences: createReminderPreferencesRepository(db, deps, ownerId),
         reminders: createRemindersRepository(db, deps, ownerId),
         subscribe: db.subscribe,

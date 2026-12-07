@@ -18,6 +18,7 @@ import {
   readOwnedPetId,
 } from '../care-records/care-record';
 import { UUID, badCursor, parsePageQuery } from '../paging';
+import type { SqlConnection } from '../sql';
 import type { CreateMedicalEventInput, MedicalEvent, MedicalEventPage } from '../types';
 import { parseCreateMedicalEventInput } from './medical-input';
 
@@ -28,7 +29,7 @@ export interface MedicalRepository {
   get(id: string): Promise<MedicalEvent>;
   /**
    * A pet's ACTIVE medical events, newest date first, ID as tiebreak; archived pets included.
-   * MR-03 may replace this with the timeline; MR-04 adds voided records.
+   * The health timeline (MR-03) lists every kind; MR-04 adds voided records here.
    */
   listForPet(petId: string, query?: { limit?: number; cursor?: string }): Promise<MedicalEventPage>;
 }
@@ -80,6 +81,20 @@ interface MedicalFields {
   occurrenceDate: string;
   notes: string | null;
   providerName: string | null;
+}
+
+/** The owner's medical events with these IDs (any status), by ID; for the timeline (MR-03). */
+export async function readMedicalEvents(
+  c: SqlConnection,
+  ownerId: string,
+  ids: string[],
+): Promise<Map<string, MedicalEvent>> {
+  if (ids.length === 0) return new Map();
+  const rows = await c.all<MedicalRow>(
+    `${SELECT_MEDICAL} WHERE r.owner_id = ? AND r.id IN (${ids.map(() => '?').join(', ')})`,
+    [ownerId, ...ids],
+  );
+  return new Map(rows.map((row) => [row.id, toMedicalEvent(row)]));
 }
 
 /** Applies every field rule; throws one VALIDATION_FAILED listing all failures. */
