@@ -498,6 +498,26 @@ export interface CreateCustomReminderInput {
   endsOn?: string | null;
 }
 
+export interface UpdateCustomReminderInput {
+  id: string;
+  /** The version you last read. */
+  version: number;
+  title?: string;
+  startDate?: string;
+  startTime?: string;
+  /** Which of two instants a start time that happens twice uses. */
+  repeated?: 'EARLIER' | 'LATER';
+  /** `null` clears the end date. */
+  endsOn?: string | null;
+}
+
+export interface SetCustomReminderEnabledInput {
+  id: string;
+  /** The version you last read. */
+  version: number;
+  enabled: boolean;
+}
+
 export interface CustomReminderPage {
   data: CustomReminder[];
   nextCursor: string | null;

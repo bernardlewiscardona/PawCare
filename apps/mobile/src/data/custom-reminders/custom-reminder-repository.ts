@@ -14,11 +14,24 @@ import { recordChange } from '../change-log';
 import { readActivePet, readOwnedPetId } from '../care-records/care-record';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
-import { notFound, validationFailed } from '../errors';
+import { conflict, notFound, validationFailed } from '../errors';
 import { UUID, badCursor, parsePageQuery } from '../paging';
 import type { SqlConnection } from '../sql';
-import type { CreateCustomReminderInput, CustomReminder, CustomReminderPage } from '../types';
-import { parseCreateCustomReminderInput } from './custom-reminder-input';
+import type {
+  CreateCustomReminderInput,
+  CustomReminder,
+  CustomReminderPage,
+  SetCustomReminderEnabledInput,
+  UpdateCustomReminderInput,
+} from '../types';
+import {
+  parseCreateCustomReminderInput,
+  parseSetCustomReminderEnabledInput,
+  parseUpdateCustomReminderInput,
+} from './custom-reminder-input';
+
+const CONFLICT_MESSAGE =
+  'This reminder was changed elsewhere. Review the latest version and try again.';
 
 export interface CustomReminderRepository {
   /**
@@ -29,6 +42,20 @@ export interface CustomReminderRepository {
   create(input: CreateCustomReminderInput): Promise<CustomReminder>;
   /** Any status, archived pets included. Unknown or another owner's → `NOT_FOUND`. */
   get(id: string): Promise<CustomReminder>;
+  /**
+   * Edits the title, start or end date; fields not sent keep their value. The recurrence and the
+   * pet can't change. The start rules run only when the start changes, and a daily reminder's
+   * start date can't change once it has begun. Nothing changed returns the reminder as it is.
+   * Errors in order: shape, `NOT_FOUND` (unknown, another owner's, or an archived pet's),
+   * stale `version` (`CONFLICT`), then every field error together.
+   */
+  update(input: UpdateCustomReminderInput): Promise<CustomReminder>;
+  /**
+   * Turns a reminder off or on. "On" means enabled and not suppressed by an archive, so enabling
+   * after a pet restore clears the suppression and makes a new schedule version; nothing is
+   * back-filled. The same state returns the reminder as it is. Same error order as `update`.
+   */
+  setEnabled(input: SetCustomReminderEnabledInput): Promise<CustomReminder>;
   /**
    * The owner's reminders by start time, ID as tiebreak. Without `petId`, archived pets'
    * reminders are left out; with one (archived included) they show as `DISABLED`.
@@ -201,15 +228,150 @@ function normalizeCustom(dto: CreateCustomReminderInput, zone: string, now: Date
   return { title, startsAtLocal: `${date}T${time}:00`, repeatedTime, endsOn };
 }
 
+/** The merged values and the changed field names (in the change log's order). */
+interface CustomChanges {
+  next: CustomFields;
+  fields: ('title' | 'startsAtLocal' | 'repeatedTime' | 'endsOn')[];
+}
+
+/**
+ * Merges an update into the current reminder: a field counts as changed only when its normalized
+ * value differs. The start rules run only for a changed start; a daily reminder that has begun
+ * keeps its start date and only checks the new time's format. Throws one VALIDATION_FAILED
+ * listing every failure.
+ */
+function mergeCustomUpdate(
+  current: CustomReminder,
+  dto: UpdateCustomReminderInput,
+  now: Date,
+): CustomChanges {
+  const errors: FieldErrors = {};
+  const take = <T>(field: string, result: T | RuleError, fallback: T): T => {
+    if (isRuleError(result)) {
+      errors[field] = [result.error];
+      return fallback;
+    }
+    return result;
+  };
+  const next: CustomFields = {
+    title: current.title,
+    startsAtLocal: `${current.startDate}T${current.startTime}:00`,
+    repeatedTime: current.repeatedTime,
+    endsOn: current.endsOn,
+  };
+  if (dto.title !== undefined)
+    next.title = take('title', normalizeReminderTitle(dto.title), next.title);
+
+  let date = current.startDate;
+  let time = current.startTime;
+  let dateOk = true;
+  if (dto.startDate !== undefined && dto.startDate !== current.startDate) {
+    const checked = checkDate(dto.startDate);
+    if (isRuleError(checked)) {
+      errors.startDate = [checked.error];
+      dateOk = false;
+    } else date = checked;
+  }
+  if (dto.startTime !== undefined && dto.startTime !== current.startTime) {
+    const checked = checkDeliveryTime(dto.startTime);
+    if (isRuleError(checked)) {
+      errors.startTime = [checked.error];
+      dateOk = false;
+    } else time = checked;
+  }
+  const repeatedChanged =
+    dto.repeated !== undefined &&
+    current.repeatedTime !== null &&
+    dto.repeated !== current.repeatedTime;
+  const startChanged = date !== current.startDate || time !== current.startTime || repeatedChanged;
+  if (startChanged && dateOk) {
+    const zone = current.timeZone;
+    const begun = current.recurrence === 'DAILY' && isStarted(current, now);
+    if (begun) {
+      if (date !== current.startDate) {
+        errors.startDate = ["The start date can't change after a daily reminder has begun."];
+      } else {
+        // Only the time of day moves; the choice for a repeated start time no longer applies.
+        next.startsAtLocal = `${date}T${time}:00`;
+        next.repeatedTime = null;
+      }
+    } else {
+      const start = take(
+        'startTime',
+        checkReminderStart({ date, time, repeated: dto.repeated }, zone, now),
+        undefined,
+      );
+      if (start !== undefined) {
+        next.startsAtLocal = `${date}T${time}:00`;
+        next.repeatedTime = start.repeatedTime;
+      }
+    }
+  }
+
+  const endsOnSent = dto.endsOn !== undefined;
+  if (endsOnSent) next.endsOn = dto.endsOn ?? null;
+  if (next.endsOn !== null && (endsOnSent || dto.startDate !== undefined)) {
+    if (current.recurrence !== 'DAILY') {
+      errors.endsOn = ['Only a daily reminder can have an end date.'];
+    } else if (dateOk) {
+      next.endsOn = take('endsOn', checkEndDate(next.endsOn, date), current.endsOn);
+    } else {
+      take('endsOn', checkDate(next.endsOn), current.endsOn);
+    }
+  }
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+
+  const fields: CustomChanges['fields'] = [];
+  const was: CustomFields = {
+    title: current.title,
+    startsAtLocal: `${current.startDate}T${current.startTime}:00`,
+    repeatedTime: current.repeatedTime,
+    endsOn: current.endsOn,
+  };
+  for (const field of ['title', 'startsAtLocal', 'repeatedTime', 'endsOn'] as const) {
+    if (next[field] !== was[field]) fields.push(field);
+  }
+  return { next, fields };
+}
+
+/** Whether the first alert of the reminder's current start is already behind `now`. */
+function isStarted(current: CustomReminder, now: Date): boolean {
+  const start = checkReminderStart(
+    {
+      date: current.startDate,
+      time: current.startTime,
+      repeated: current.repeatedTime ?? undefined,
+    },
+    current.timeZone,
+    now,
+  );
+  return isRuleError(start);
+}
+
 export function createCustomReminderRepository(
   db: Database,
   deps: DataDeps,
   ownerId: string,
 ): CustomReminderRepository {
+  /** The reminder after the NOT_FOUND and CONFLICT checks shared by update and setEnabled. */
+  const readForChange = async (
+    c: SqlConnection,
+    id: string,
+    version: number,
+    now: Date,
+  ): Promise<CustomReminder> => {
+    const current = await readCustomReminder(c, ownerId, id, now);
+    // An archived pet's reminders are read-only.
+    if (!current || !(await readActivePet(c, ownerId, current.petId))) throw notFound();
+    if (current.version !== version) throw conflict(CONFLICT_MESSAGE, current);
+    return current;
+  };
+
   return {
     async create(rawInput) {
       const dto = parseCreateCustomReminderInput(rawInput);
       return db.write(['custom_reminders', 'reminder_schedules', 'change_log'], async (c) => {
+        const now = deps.now();
         const owner = await c.get<{ time_zone: string }>(
           'SELECT time_zone FROM owners WHERE id = ?',
           [ownerId],
@@ -217,10 +379,10 @@ export function createCustomReminderRepository(
         const pet = await readActivePet(c, ownerId, dto.petId);
         if (!pet) throw notFound();
         const zone = owner!.time_zone;
-        const input = normalizeCustom(dto, zone, deps.now());
+        const input = normalizeCustom(dto, zone, now);
 
         const id = deps.newId();
-        const at = deps.now().toISOString();
+        const at = now.toISOString();
         await c.run(
           `INSERT INTO custom_reminders
              (id, owner_id, pet_id, title, starts_at_local, time_zone, recurrence, ends_on,
@@ -253,7 +415,7 @@ export function createCustomReminderRepository(
           action: 'custom_reminder.created',
           fields: ['title', 'startsAtLocal', 'recurrence', 'endsOn'],
         });
-        return (await readCustomReminder(c, ownerId, id, deps.now()))!;
+        return (await readCustomReminder(c, ownerId, id, now))!;
       });
     },
 
@@ -261,6 +423,97 @@ export function createCustomReminderRepository(
       const reminder = await db.read((c) => readCustomReminder(c, ownerId, id, deps.now()));
       if (!reminder) throw notFound();
       return reminder;
+    },
+
+    async update(rawInput) {
+      const dto = parseUpdateCustomReminderInput(rawInput);
+      return db.write(['custom_reminders', 'change_log'], async (c) => {
+        const now = deps.now();
+        const current = await readForChange(c, dto.id, dto.version, now);
+        const { next, fields } = mergeCustomUpdate(current, dto, now);
+        if (fields.length === 0) return current;
+
+        const { changes } = await c.run(
+          `UPDATE custom_reminders
+              SET title = ?, starts_at_local = ?, repeated_time = ?, ends_on = ?,
+                  version = version + 1, updated_at = ?
+            WHERE owner_id = ? AND id = ? AND version = ?`,
+          [
+            next.title,
+            next.startsAtLocal,
+            next.repeatedTime,
+            next.endsOn,
+            now.toISOString(),
+            ownerId,
+            current.id,
+            dto.version,
+          ],
+        );
+        if (changes === 0) throw conflict(CONFLICT_MESSAGE, current);
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'custom_reminder',
+          entityId: current.id,
+          entityVersion: current.version + 1,
+          action: 'custom_reminder.updated',
+          fields,
+        });
+        return (await readCustomReminder(c, ownerId, current.id, now))!;
+      });
+    },
+
+    async setEnabled(rawInput) {
+      const dto = parseSetCustomReminderEnabledInput(rawInput);
+      return db.write(
+        ['custom_reminders', 'reminder_schedules', 'reminder_occurrences', 'change_log'],
+        async (c) => {
+          const now = deps.now();
+          const current = await readForChange(c, dto.id, dto.version, now);
+          const schedule = await c.get<{ id: string; suppressed_by_archive: number }>(
+            `SELECT id, suppressed_by_archive FROM reminder_schedules
+              WHERE owner_id = ? AND custom_reminder_id = ?`,
+            [ownerId, current.id],
+          );
+          const suppressed = schedule?.suppressed_by_archive === 1;
+          // "On" is enabled and not held off by an archive; a restore leaves `enabled` at 1.
+          const isOn = current.enabled && !suppressed;
+          if (isOn === dto.enabled) return current;
+
+          const at = now.toISOString();
+          const { changes } = await c.run(
+            `UPDATE custom_reminders SET enabled = ?, version = version + 1, updated_at = ?
+              WHERE owner_id = ? AND id = ? AND version = ?`,
+            [dto.enabled ? 1 : 0, at, ownerId, current.id, dto.version],
+          );
+          if (changes === 0) throw conflict(CONFLICT_MESSAGE, current);
+          if (dto.enabled && suppressed) {
+            // The owner's explicit "recreate" after a restore: a new schedule version, and the
+            // future alerts the archive suppressed are canceled so the pass makes them again.
+            await c.run(
+              `UPDATE reminder_schedules
+                  SET suppressed_by_archive = 0, schedule_version = schedule_version + 1,
+                      version = version + 1, updated_at = ?
+                WHERE owner_id = ? AND id = ?`,
+              [at, ownerId, schedule!.id],
+            );
+            await c.run(
+              `UPDATE reminder_occurrences SET state = 'CANCELED', updated_at = ?
+                WHERE owner_id = ? AND schedule_id = ? AND state = 'SUPPRESSED'
+                  AND trigger_at_utc > ?`,
+              [at, ownerId, schedule!.id, at],
+            );
+          }
+          await recordChange(c, deps, {
+            ownerId,
+            entityType: 'custom_reminder',
+            entityId: current.id,
+            entityVersion: current.version + 1,
+            action: dto.enabled ? 'custom_reminder.enabled' : 'custom_reminder.disabled',
+            fields: ['enabled'],
+          });
+          return (await readCustomReminder(c, ownerId, current.id, now))!;
+        },
+      );
     },
 
     async list(query = {}) {

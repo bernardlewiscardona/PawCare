@@ -41,6 +41,8 @@ export type {
   CustomReminder,
   CustomReminderStatus,
   CreateCustomReminderInput,
+  UpdateCustomReminderInput,
+  SetCustomReminderEnabledInput,
   CustomReminderPage,
 } from './types';
 export type { CareDueGroup } from '@pawcare/core';
