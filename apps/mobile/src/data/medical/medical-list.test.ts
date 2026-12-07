@@ -116,4 +116,48 @@ describe('medical repository: listForPet', () => {
       ]);
     }
   });
+
+  it('lists voided records only when asked', async () => {
+    const { medical, mochi, add } = await setup();
+    const newest = await add(mochi.id, '2026-03-01');
+    const middle = await add(mochi.id, '2026-02-01');
+    const oldest = await add(mochi.id, '2026-01-01');
+    await medical.void({ id: middle.id, version: 1, reason: 'Duplicate' });
+    expect((await medical.listForPet(mochi.id)).data.map((e) => e.id)).toEqual([
+      newest.id,
+      oldest.id,
+    ]);
+    const all = await medical.listForPet(mochi.id, { includeVoided: true });
+    expect(all.data.map((e) => [e.id, e.status])).toEqual([
+      [newest.id, 'ACTIVE'],
+      [middle.id, 'VOIDED'],
+      [oldest.id, 'ACTIVE'],
+    ]);
+    const hidden = await medical.listForPet(mochi.id, { includeVoided: false });
+    expect(hidden.data.map((e) => e.id)).toEqual([newest.id, oldest.id]);
+  });
+
+  it('continues after a cursor that was voided', async () => {
+    const { medical, mochi, add } = await setup();
+    await add(mochi.id, '2026-03-01');
+    const middle = await add(mochi.id, '2026-02-01');
+    const oldest = await add(mochi.id, '2026-01-01');
+    const first = await medical.listForPet(mochi.id, { limit: 2 });
+    expect(first.nextCursor).toBe(middle.id);
+    await medical.void({ id: middle.id, version: 1, reason: 'Duplicate' });
+    const next = await medical.listForPet(mochi.id, { limit: 2, cursor: first.nextCursor! });
+    expect(next.data.map((e) => e.id)).toEqual([oldest.id]);
+  });
+
+  it('rejects includeVoided that is not a boolean, with the other query errors', async () => {
+    const { medical, mochi } = await setup();
+    const e = await rejection(
+      medical.listForPet(mochi.id, { includeVoided: 'yes', limit: 0 } as never),
+    );
+    expect(e.code).toBe('VALIDATION_FAILED');
+    expect(fieldsOf(e)).toEqual({
+      includeVoided: ['Enter a valid value.'],
+      limit: ['Choose a page size of 1–100.'],
+    });
+  });
 });
