@@ -70,3 +70,5 @@ export {
   normalizeBatchLabel,
   normalizeVaccineName,
 } from './vaccine-rules.js';
+export { CARE_DUE_WINDOW_DAYS, isDoseOverdue, vaccineDueGroup } from './care-due-rules.js';
+export type { CareDueGroup } from './care-due-rules.js';
