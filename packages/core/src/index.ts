@@ -74,3 +74,16 @@ export {
 } from './vaccine-rules.js';
 export { CARE_DUE_WINDOW_DAYS, isDoseOverdue, vaccineDueGroup } from './care-due-rules.js';
 export type { CareDueGroup } from './care-due-rules.js';
+export {
+  RECURRENCES,
+  checkReminderStart,
+  customTriggers,
+  nextCustomTrigger,
+  normalizeReminderTitle,
+} from './custom-reminder-rules.js';
+export type {
+  CustomTiming,
+  CustomTrigger,
+  Recurrence,
+  RepeatedChoice,
+} from './custom-reminder-rules.js';
