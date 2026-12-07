@@ -4,7 +4,13 @@ import type { DataDeps } from './deps';
 export interface ChangeEntry {
   ownerId: string;
   entityType:
-    'owner' | 'pet' | 'care_record' | 'reminder_preferences' | 'dose_log' | 'custom_reminder';
+    | 'owner'
+    | 'pet'
+    | 'care_record'
+    | 'reminder_preferences'
+    | 'dose_log'
+    | 'custom_reminder'
+    | 'reminder_occurrence';
   entityId: string;
   entityVersion: number;
   action: string;
