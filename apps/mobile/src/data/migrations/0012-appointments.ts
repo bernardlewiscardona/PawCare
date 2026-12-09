@@ -31,7 +31,8 @@ CREATE TABLE appointments (
   status TEXT NOT NULL DEFAULT 'PLANNED'
     CHECK (status IN ('PLANNED','COMPLETED','CANCELED','MISSED')),
   cancel_reason TEXT,
-  outcome_recorded_at TEXT,
+  outcome_recorded_at TEXT CHECK (outcome_recorded_at IS NULL
+    OR strftime('%Y-%m-%dT%H:%M:%fZ', outcome_recorded_at) IS outcome_recorded_at),
   outcome_actor_id TEXT REFERENCES owners (id),
   schedule_version INTEGER NOT NULL DEFAULT 1 CHECK (schedule_version >= 1),
   UNIQUE (owner_id, pet_id, record_id, kind),
