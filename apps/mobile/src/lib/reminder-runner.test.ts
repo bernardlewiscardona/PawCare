@@ -125,6 +125,10 @@ describe('reminder runner', () => {
     expect(WATCHED_TABLES).not.toContain('reminder_occurrences');
   });
 
+  it('watches appointments, the source of visit reminders', () => {
+    expect(WATCHED_TABLES).toContain('appointments');
+  });
+
   it('watches prescriptions and their times, but not the doses reconcile writes', async () => {
     expect(WATCHED_TABLES).toEqual(expect.arrayContaining(['prescriptions', 'prescription_times']));
     expect(WATCHED_TABLES).not.toContain('dose_occurrences');
