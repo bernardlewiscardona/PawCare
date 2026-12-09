@@ -44,7 +44,12 @@ export type {
   UpdateCustomReminderInput,
   SetCustomReminderEnabledInput,
   CustomReminderPage,
+  InboxItem,
+  InboxPage,
+  InboxOpenResult,
+  SnoozeResult,
 } from './types';
+export type { InboxRepository } from './inbox/inbox-repository';
 export type { CareDueGroup } from '@pawcare/core';
 export { isDelayed } from './reminders/reconcile';
 export type { OpenResult, PawCareData } from './open';

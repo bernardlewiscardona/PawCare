@@ -25,6 +25,7 @@ import {
   createCustomReminderRepository,
   type CustomReminderRepository,
 } from './custom-reminders/custom-reminder-repository';
+import { createInboxRepository, type InboxRepository } from './inbox/inbox-repository';
 import type { SqlConnection } from './sql';
 
 export const DB_NAME = 'pawcare.db';
@@ -65,6 +66,7 @@ export interface PawCareData {
   reminderPreferences: ReminderPreferencesRepository;
   reminders: RemindersRepository;
   customReminders: CustomReminderRepository;
+  inbox: InboxRepository;
   subscribe: Database['subscribe'];
   close(): Promise<void>;
 }
@@ -217,6 +219,7 @@ export async function openPawCareData(env: OpenEnv): Promise<OpenResult> {
         reminderPreferences: createReminderPreferencesRepository(db, deps, ownerId),
         reminders: createRemindersRepository(db, deps, ownerId),
         customReminders: createCustomReminderRepository(db, deps, ownerId),
+        inbox: createInboxRepository(db, deps, ownerId),
         subscribe: db.subscribe,
         // Queued, so work already started finishes before the connection closes.
         close: () => db.read(() => open.close()),

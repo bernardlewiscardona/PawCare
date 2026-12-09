@@ -522,3 +522,44 @@ export interface CustomReminderPage {
   data: CustomReminder[];
   nextCursor: string | null;
 }
+
+/** RM-04: a reminder that reached the inbox. Never says whether its source is still available. */
+export interface InboxItem {
+  /** The occurrence's ID. */
+  id: string;
+  kind: 'VACCINE' | 'PRESCRIPTION' | 'CUSTOM';
+  petId: string;
+  petName: string;
+  /** Vaccine name, medication name or custom reminder title. */
+  title: string;
+  /** ISO UTC: when it was due to alert. */
+  triggerAt: string;
+  /** ISO UTC: when it reached the inbox. */
+  availableAt: string;
+  /** RM-02's `isDelayed(triggerAt, availableAt)`. */
+  delayed: boolean;
+  readAt: string | null;
+  /** CUSTOM only; null otherwise. */
+  doneAt: string | null;
+  /** The pending follow-up's trigger; null when there is none. */
+  snoozedUntil: string | null;
+  /** Set on a follow-up: the item it follows. */
+  snoozedFromId: string | null;
+}
+
+export interface InboxPage {
+  data: InboxItem[];
+  nextCursor: string | null;
+}
+
+/** `item` is null when the ID names nothing the inbox shows; `source` is `checkSource`'s answer. */
+export interface InboxOpenResult {
+  item: InboxItem | null;
+  source: SourceCheck;
+}
+
+/** The follow-up a snooze created (or the one already pending). */
+export interface SnoozeResult {
+  id: string;
+  triggerAt: string;
+}
