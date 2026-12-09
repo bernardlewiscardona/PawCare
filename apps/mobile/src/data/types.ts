@@ -595,6 +595,17 @@ export interface Appointment {
   updatedAt: string;
 }
 
+/** A Planned visit for the same pet that a new one overlaps, in that visit's own zone. */
+export interface AppointmentOverlap {
+  id: string;
+  title: string;
+  localStartDate: string;
+  localStartTime: string;
+  localEndDate: string;
+  localEndTime: string;
+  timeZone: string;
+}
+
 export interface CreateAppointmentInput {
   petId: string;
   title: string;
