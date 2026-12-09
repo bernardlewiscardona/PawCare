@@ -18,6 +18,7 @@ export type TableName =
   | 'dose_occurrences'
   | 'dose_logs'
   | 'custom_reminders'
+  | 'appointments'
   | 'change_log';
 
 export interface Database {
