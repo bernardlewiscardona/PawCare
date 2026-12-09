@@ -589,6 +589,10 @@ export interface Appointment {
   localStartTime: string;
   durationMinutes: number;
   status: AppointmentStatus;
+  /** The owner's reason, Canceled only (AP-04); otherwise null. */
+  cancelReason: string | null;
+  /** ISO UTC: when Completed or Missed was recorded (AP-05); otherwise null. */
+  outcomeRecordedAt: string | null;
   provenance: 'OWNER_ENTERED';
   version: number;
   createdAt: string;

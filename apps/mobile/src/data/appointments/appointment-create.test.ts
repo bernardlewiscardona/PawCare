@@ -149,6 +149,8 @@ describe('appointments: create', () => {
         'localStartTime',
         'durationMinutes',
         'status',
+        'cancelReason',
+        'outcomeRecordedAt',
         'provenance',
         'version',
         'createdAt',

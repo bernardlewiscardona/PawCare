@@ -63,6 +63,8 @@ interface AppointmentRow {
   ends_at_utc: string;
   time_zone: string;
   status: Appointment['status'];
+  cancel_reason: string | null;
+  outcome_recorded_at: string | null;
   provenance: 'OWNER_ENTERED';
   version: number;
   created_at: string;
@@ -71,7 +73,8 @@ interface AppointmentRow {
 
 const SELECT_APPOINTMENT = `
   SELECT r.id, r.pet_id, a.title, a.provider_name, a.provider_contact, a.location, a.notes,
-         a.starts_at_utc, a.ends_at_utc, a.time_zone, a.status, r.provenance, r.version,
+         a.starts_at_utc, a.ends_at_utc, a.time_zone, a.status, a.cancel_reason,
+         a.outcome_recorded_at, r.provenance, r.version,
          r.created_at, r.updated_at
   FROM care_records r
   JOIN appointments a ON a.owner_id = r.owner_id AND a.record_id = r.id
@@ -94,6 +97,8 @@ function toAppointment(row: AppointmentRow): Appointment {
     localStartTime: start.time,
     durationMinutes: (Date.parse(row.ends_at_utc) - Date.parse(row.starts_at_utc)) / MINUTE,
     status: row.status,
+    cancelReason: row.cancel_reason,
+    outcomeRecordedAt: row.outcome_recorded_at,
     provenance: row.provenance,
     version: row.version,
     createdAt: row.created_at,
