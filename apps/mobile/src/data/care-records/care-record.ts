@@ -57,7 +57,7 @@ export async function insertCareRecord(
     id: string;
     ownerId: string;
     petId: string;
-    kind: 'MEDICAL' | 'VACCINE' | 'PRESCRIPTION';
+    kind: 'MEDICAL' | 'VACCINE' | 'PRESCRIPTION' | 'APPOINTMENT';
     occurrenceDate: string;
     at: string;
   },
