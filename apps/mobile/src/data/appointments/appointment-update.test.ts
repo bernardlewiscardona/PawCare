@@ -172,6 +172,16 @@ describe('appointments: update details', () => {
     expect(await updateLogs(future.id)).toEqual([]);
   });
 
+  it("doesn't wake watchers when nothing changed", async () => {
+    const { appointments, db, valid } = await setup();
+    const future = await appointments.create(valid);
+    const heard: string[][] = [];
+    const stop = db.subscribe((tables) => heard.push([...tables]));
+    await appointments.update({ id: future.id, version: 1, title: 'Annual checkup', notes: null });
+    stop();
+    expect(heard).toEqual([]);
+  });
+
   it('refuses a stale version with the current visit', async () => {
     const { appointments, valid } = await setup();
     const future = await appointments.create(valid);
@@ -180,6 +190,26 @@ describe('appointments: update details', () => {
     expect(e.code).toBe(ErrorCode.CONFLICT);
     expect(e.message).toBe(STALE);
     expect(currentOf(e)).toMatchObject({ version: 2, notes: 'first' });
+  });
+
+  it('refuses a stale edit that changes nothing', async () => {
+    const { appointments, valid } = await setup();
+    const future = await appointments.create(valid);
+    await appointments.update({ id: future.id, version: 1, notes: 'first' });
+    const e = await rejection(
+      appointments.update({ id: future.id, version: 1, title: 'Annual checkup' }),
+    );
+    expect(e.code).toBe(ErrorCode.CONFLICT);
+    expect(e.message).toBe(STALE);
+  });
+
+  it('writes nothing when a stale edit is refused', async () => {
+    const { appointments, valid, updateLogs } = await setup();
+    const future = await appointments.create(valid);
+    const first = await appointments.update({ id: future.id, version: 1, notes: 'first' });
+    await rejection(appointments.update({ id: future.id, version: 1, notes: 'y', title: 'z' }));
+    expect(await appointments.get(future.id)).toEqual(first);
+    expect(await updateLogs(future.id)).toHaveLength(1);
   });
 
   it('refuses a visit that is no longer planned', async () => {

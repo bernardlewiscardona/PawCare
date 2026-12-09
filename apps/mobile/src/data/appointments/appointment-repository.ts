@@ -2,6 +2,7 @@ import {
   appointmentInterval,
   checkAppointmentDate,
   checkDate,
+  checkDeliveryTime,
   checkDurationMinutes,
   checkTimeZone,
   isRuleError,
@@ -285,8 +286,16 @@ function normalizeAppointment(dto: CreateAppointmentInput, now: Date): Appointme
   );
   const duration = take('durationMinutes', checkDurationMinutes(dto.durationMinutes));
 
+  // A malformed time is reported even when the date already failed.
+  const time = take('startTime', checkDeliveryTime(dto.startTime));
+
   let interval: { startsAt: string; endsAt: string } | undefined;
-  if (timeZone !== undefined && date !== undefined && duration !== undefined) {
+  if (
+    timeZone !== undefined &&
+    date !== undefined &&
+    duration !== undefined &&
+    time !== undefined
+  ) {
     interval = take(
       'startTime',
       appointmentInterval(
@@ -378,6 +387,16 @@ export function createAppointmentRepository(
   deps: DataDeps,
   ownerId: string,
 ): AppointmentRepository {
+  /** The stored visit and the merged edit, after the NOT_FOUND, CONFLICT and field checks. */
+  const prepareUpdate = async (c: SqlConnection, dto: UpdateAppointmentInput) => {
+    const row = await readActiveAppointment(c, ownerId, dto.id);
+    if (!row) throw notFound();
+    const current = toAppointment(row);
+    if (current.status !== 'PLANNED') throw conflict(NOT_PLANNED_MESSAGE, current);
+    if (current.version !== dto.version) throw conflict(CONFLICT_MESSAGE, current);
+    return { current, merged: mergeAppointmentUpdate(current, dto, deps.now()) };
+  };
+
   return {
     async create(rawInput) {
       const dto = parseCreateAppointmentInput(rawInput);
@@ -440,15 +459,13 @@ export function createAppointmentRepository(
 
     async update(rawInput) {
       const dto = parseUpdateAppointmentInput(rawInput);
+      // Refusals and an edit that changes nothing are answered from a read, so no watcher wakes.
+      const first = await db.read((c) => prepareUpdate(c, dto));
+      if (first.merged.fields.length === 0) return first.current;
       return db.write(['care_records', 'appointments', 'change_log'], async (c) => {
-        // Re-read inside the write: a cancel or outcome may have landed during the edit.
-        const row = await readActiveAppointment(c, ownerId, dto.id);
-        if (!row) throw notFound();
-        const current = toAppointment(row);
-        if (current.status !== 'PLANNED') throw conflict(NOT_PLANNED_MESSAGE, current);
-        if (current.version !== dto.version) throw conflict(CONFLICT_MESSAGE, current);
-
-        const { next, fields, startMoved } = mergeAppointmentUpdate(current, dto, deps.now());
+        // Re-check inside the write: a cancel or outcome may have landed in between.
+        const { current, merged } = await prepareUpdate(c, dto);
+        const { next, fields, startMoved } = merged;
         if (fields.length === 0) return current;
         if (fields.includes('startsAt') || fields.includes('endsAt')) {
           await checkOverlap(

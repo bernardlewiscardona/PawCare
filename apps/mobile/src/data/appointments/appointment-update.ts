@@ -2,6 +2,7 @@ import {
   appointmentInterval,
   checkAppointmentDate,
   checkDate,
+  checkDeliveryTime,
   checkDurationMinutes,
   checkTimeZone,
   isRuleError,
@@ -116,14 +117,15 @@ export function mergeAppointmentUpdate(
 
   let startMoved = false;
   if (zone === undefined) {
-    // Without a zone the start can't be placed, but a malformed date is still reported.
+    // Without a zone the start can't be placed, but a malformed date or time is still reported.
     if (dto.startDate !== undefined) take('startDate', checkDate(dto.startDate));
+    if (dto.startTime !== undefined) take('startTime', checkDeliveryTime(dto.startTime));
   } else {
     // An invalid length is reported once; the start is still checked with the stored length.
     const start = moveStart(current, dto, zone, duration ?? current.durationMinutes, now);
-    if (isRuleError(start.result)) errors[start.field] = [start.result.error];
-    else if (start.result !== null) {
-      next.startsAt = start.result.startsAt;
+    Object.assign(errors, start.errors);
+    if (start.startsAt !== null) {
+      next.startsAt = start.startsAt;
       next.timeZone = zone;
       startMoved = true;
     }
@@ -141,10 +143,11 @@ export function mergeAppointmentUpdate(
 }
 
 /**
- * The new start, or `null` when the start stays. The start moves when the local date, time or zone
- * differs from the stored ones, or when `repeated` picks the other instant of a future visit's
- * repeated time; a moved start must be in the future (a past date is reported on `startDate`, the
- * rest on `startTime`). A past visit that doesn't move ignores `repeated`.
+ * The new start (`null` when the start stays) and its field errors. The start moves when the local
+ * date, time or zone differs from the stored ones, or when `repeated` picks the other instant of a
+ * future visit's repeated time; a moved start must be in the future (a past date is reported on
+ * `startDate`, a malformed or past time on `startTime`). A past visit that doesn't move ignores
+ * `repeated`.
  */
 function moveStart(
   current: Appointment,
@@ -152,21 +155,28 @@ function moveStart(
   zone: string,
   duration: number,
   now: Date,
-): { field: 'startDate' | 'startTime'; result: { startsAt: string } | RuleError | null } {
+): { startsAt: string | null; errors: FieldErrors } {
   const date = dto.startDate ?? current.localStartDate;
   const time = dto.startTime ?? current.localStartTime;
   const at = { date, time, repeated: dto.repeated };
+  const stays = { startsAt: null, errors: {} };
   const sameLocal =
     date === current.localStartDate && time === current.localStartTime && zone === current.timeZone;
   if (sameLocal) {
-    if (dto.repeated === undefined || Date.parse(current.startsAt) <= now.getTime()) {
-      return { field: 'startTime', result: null };
-    }
+    if (dto.repeated === undefined || Date.parse(current.startsAt) <= now.getTime()) return stays;
     const resolved = appointmentInterval(at, duration, zone, now);
-    if (isRuleError(resolved)) return { field: 'startTime', result: resolved };
-    return { field: 'startTime', result: resolved.startsAt === current.startsAt ? null : resolved };
+    if (isRuleError(resolved)) return { startsAt: null, errors: { startTime: [resolved.error] } };
+    return resolved.startsAt === current.startsAt
+      ? stays
+      : { startsAt: resolved.startsAt, errors: {} };
   }
+  const errors: FieldErrors = {};
   const checkedDate = checkAppointmentDate(date, zone, now);
-  if (isRuleError(checkedDate)) return { field: 'startDate', result: checkedDate };
-  return { field: 'startTime', result: appointmentInterval(at, duration, zone, now) };
+  if (isRuleError(checkedDate)) errors.startDate = [checkedDate.error];
+  const checkedTime = checkDeliveryTime(time);
+  if (isRuleError(checkedTime)) errors.startTime = [checkedTime.error];
+  if (Object.keys(errors).length > 0) return { startsAt: null, errors };
+  const interval = appointmentInterval(at, duration, zone, now);
+  if (isRuleError(interval)) return { startsAt: null, errors: { startTime: [interval.error] } };
+  return { startsAt: interval.startsAt, errors: {} };
 }

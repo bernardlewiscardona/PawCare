@@ -221,6 +221,17 @@ describe('appointments: create', () => {
     expect(fieldsOf(earlierToday)).toEqual({ startTime: ['Choose a time in the future.'] });
   });
 
+  it('reports a malformed time next to a past date', async () => {
+    const { appointments, valid } = await setup();
+    const e = await rejection(
+      appointments.create({ ...valid, startDate: '2026-12-08', startTime: '9:00' }),
+    );
+    expect(fieldsOf(e)).toEqual({
+      startDate: ['Choose today or a later date.'],
+      startTime: ['Enter a time between 00:00 and 23:59.'],
+    });
+  });
+
   it('refuses a date that does not exist on startDate', async () => {
     const { appointments, valid } = await setup();
     const e = await rejection(appointments.create({ ...valid, startDate: '2027-02-30' }));
