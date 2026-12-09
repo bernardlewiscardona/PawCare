@@ -116,6 +116,11 @@ describe('appointments (0012)', () => {
     await rejects({ cancel_reason: 'Moved' });
     await rejects({ outcome_recorded_at: NOW, outcome_actor_id: OWNER });
     await rejects({ schedule_version: 0 });
+    await rejects({
+      status: 'COMPLETED',
+      outcome_recorded_at: '2026-12-09 10:00',
+      outcome_actor_id: OWNER,
+    });
     await add({ status: 'CANCELED', cancel_reason: 'Moved' });
     await conn.run('DELETE FROM appointments');
     await conn.run('DELETE FROM care_records');
