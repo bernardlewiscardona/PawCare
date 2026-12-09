@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_ADAPTERS } from '../reminders/reminders-repository';
+import type { SourceAdapter } from '../reminders/source';
+import { createInboxRepository } from './inbox-repository';
 import {
   CUSTOM_FIRES,
   DOSE_FIRES,
@@ -82,6 +85,38 @@ describe('inbox: open', () => {
       available_at: CUSTOM_FIRES,
       read_at: tapped,
     });
+  });
+
+  it('answers from the stored row when the reminder pass fails', async () => {
+    const t = await setupInbox();
+    const custom = await t.addCustom();
+    const pending = await custom.row();
+    expect(pending.state).toBe('PENDING');
+    const throwing: SourceAdapter = {
+      kind: 'VACCINE',
+      desired: () => Promise.reject(new Error('source failed')),
+    };
+    const stored = () =>
+      t.db.read(async (c) => ({
+        schedules: await c.all('SELECT * FROM reminder_schedules ORDER BY id'),
+        occurrences: await c.all('SELECT * FROM reminder_occurrences ORDER BY id'),
+        doses: await c.all('SELECT * FROM dose_occurrences ORDER BY id'),
+        changes: await c.all('SELECT * FROM change_log ORDER BY rowid'),
+      }));
+    const before = await stored();
+
+    const tapped = plus(CUSTOM_FIRES, 2);
+    const inbox = createInboxRepository(t.db, t.clock(tapped), t.ownerId, [
+      throwing,
+      ...DEFAULT_ADAPTERS,
+    ]);
+    const opened = await inbox.open(pending.id);
+    expect(opened).toEqual({
+      item: null,
+      source: await t.remindersAt(tapped).checkSource(pending.id),
+    });
+    expect(opened.source).toMatchObject({ available: true, kind: 'CUSTOM' });
+    expect(await stored()).toEqual(before);
   });
 
   it('says unavailable without acting', async () => {

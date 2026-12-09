@@ -70,8 +70,9 @@ The owner picked **A** on 8 Dec 2026.
 3. **Archived pets' items are hidden** from the list and the unread count. Opening one (an old
    notification) gives the unavailable result.
 4. **Read, dismiss, Done and snooze are logged** in the change log, field names only.
-5. **The list does not check each source.** Opening checks it (unavailable state); snooze and Done
-   re-check and refuse.
+5. **The list does not check each source.** Opening checks it (unavailable state); snooze
+   re-checks and refuses. Done does not re-check: marking a reminder you already got as done is
+   always allowed.
 6. **Appointments are split** into RM-04-AP.
 
 ## Design
@@ -108,8 +109,8 @@ now + 15 minutes, `dose_occurrence_id` copied from the reminder it follows.
   or record voided, custom reminder disabled, edited off that date or past its window, pet
   archived (suppressed, as for any pending row). Custom follow-ups keep RM-03's rule: only rows
   whose trigger is still ahead are retired; a passed one goes to step 5.
-- **Step 3 (timing change)**: unchanged. A new schedule version cancels pending rows of older
-  versions, follow-ups included.
+- **Step 3 (timing change)**: A new schedule version carries pending follow-ups whose root is
+  still wanted into the new version; other pending rows of older versions are canceled as before.
 - **Step 5 (`deliverDue`)**: the expiry lookup uses `rootKey(row.occurrence_key)`, so a follow-up
   of a dose reminder is suppressed once the next dose is due, and of a daily custom reminder once
   the next day's alert is due. The 24-hour and handoff rules apply unchanged.

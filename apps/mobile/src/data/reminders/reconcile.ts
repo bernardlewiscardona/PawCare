@@ -34,6 +34,7 @@ interface OccurrenceRow {
   occurrence_key: string;
   trigger_at_utc: string;
   state: 'PENDING' | 'AVAILABLE' | 'CANCELED' | 'SUPPRESSED';
+  snoozed_from_id: string | null;
 }
 
 interface Pass {
@@ -171,7 +172,7 @@ async function scheduleSource(
 
   const rows = schedule
     ? await p.c.all<OccurrenceRow>(
-        `SELECT id, schedule_version, occurrence_key, trigger_at_utc, state
+        `SELECT id, schedule_version, occurrence_key, trigger_at_utc, state, snoozed_from_id
            FROM reminder_occurrences WHERE owner_id = ? AND schedule_id = ?`,
         [p.ownerId, schedule.id],
       )
@@ -263,6 +264,24 @@ async function scheduleSource(
       WHERE owner_id = ? AND id = ?`,
     [version, p.now, p.ownerId, schedule.id],
   );
+  // RM-04: a pending snooze follow-up whose root is still wanted moves to the new version, so
+  // the cancel below spares it. Its `~snooze:` key never matches a plan key. One whose root is no
+  // longer wanted stays behind and is canceled (step 4 would cancel it anyway).
+  const wantedRoots = new Set(items.map((item) => item.occurrenceKey));
+  for (const row of rows) {
+    if (
+      row.state === 'PENDING' &&
+      row.snoozed_from_id !== null &&
+      row.trigger_at_utc > p.now &&
+      wantedRoots.has(rootKey(row.occurrence_key))
+    ) {
+      await p.c.run(
+        `UPDATE reminder_occurrences SET schedule_version = ?, updated_at = ?
+          WHERE owner_id = ? AND id = ?`,
+        [version, p.now, p.ownerId, row.id],
+      );
+    }
+  }
   // Passed triggers stay pending for step 5, which delivers them in this same pass.
   const { changes } = await p.c.run(
     `UPDATE reminder_occurrences SET state = 'CANCELED', updated_at = ?
