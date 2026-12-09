@@ -624,3 +624,31 @@ export interface CreateAppointmentInput {
   /** Resend with `true` after the overlap warning to save anyway. */
   confirmOverlap?: boolean;
 }
+
+/** AP-02: Upcoming (Planned, not started), Needs Update (Planned, started) or History (finished). */
+export type AppointmentView = 'UPCOMING' | 'NEEDS_UPDATE' | 'HISTORY';
+export type AppointmentHistoryStatus = 'COMPLETED' | 'CANCELED' | 'MISSED';
+
+export interface AppointmentListQuery {
+  view: AppointmentView;
+  /** Omitted = All Pets. Archived pets are accepted. */
+  petId?: string;
+  /** HISTORY only. */
+  status?: AppointmentHistoryStatus;
+  /** `YYYY-MM-DD`, HISTORY only, inclusive; compared with the visit's local start date. */
+  from?: string;
+  to?: string;
+  /** 1–100, default 20. */
+  limit?: number;
+  /** `nextCursor` from the previous page. */
+  cursor?: string;
+}
+
+export interface AppointmentListItem extends Appointment {
+  petName: string;
+}
+
+export interface AppointmentPage {
+  data: AppointmentListItem[];
+  nextCursor: string | null;
+}
