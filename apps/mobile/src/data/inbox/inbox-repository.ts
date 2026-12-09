@@ -2,9 +2,10 @@ import { recordChange } from '../change-log';
 import { readOwnedPetId } from '../care-records/care-record';
 import type { Database, TableName } from '../database';
 import type { DataDeps } from '../deps';
-import { notFound } from '../errors';
+import { conflict, notFound } from '../errors';
 import { UUID, badCursor, parsePageQuery } from '../paging';
-import { isDelayed, reconcile } from '../reminders/reconcile';
+import { followUpKey, rootKey } from '../reminders/keys';
+import { isDelayed, reconcile, sourceContext } from '../reminders/reconcile';
 import { DEFAULT_ADAPTERS, checkSourceIn } from '../reminders/reminders-repository';
 import type { SourceAdapter } from '../reminders/source';
 import type { SqlConnection } from '../sql';
@@ -27,10 +28,21 @@ export interface InboxRepository {
    * `{ item: null, source: { available: false } }`. A dismissed item is still returned.
    */
   open(id: string): Promise<InboxOpenResult>;
+  /**
+   * Schedules one follow-up 15 minutes from now (a new pending item keyed
+   * `{rootKey}~snooze:{n}`) and marks the item read. Repeated taps return the same pending
+   * follow-up. Unknown, malformed, another owner's, not delivered or an archived pet's →
+   * `NOT_FOUND`. `CONFLICT` (with the item) when its follow-up already fired or was canceled, a
+   * custom item is done, the source no longer wants it, or its next reminder is due first. A
+   * dismissed item can be snoozed; the follow-up is not dismissed. Never changes care.
+   */
   snooze(id: string): Promise<SnoozeResult>;
   markDone(id: string): Promise<InboxItem>;
   dismiss(id: string): Promise<void>;
 }
+
+/** A snooze is exactly 15 minutes. */
+const SNOOZE_MS = 15 * 60 * 1000;
 
 /** Writes that only touch the inbox's own flags. */
 const INBOX_TABLES: readonly TableName[] = ['reminder_occurrences', 'change_log'];
@@ -120,6 +132,41 @@ async function readOpenable(
 ): Promise<InboxItem | undefined> {
   const row = await c.get<ItemRow>(`${ITEM_COLUMNS} ${FROM_DELIVERED} AND o.id = ?`, [ownerId, id]);
   return row ? toItem(row) : undefined;
+}
+
+/** Sets `read_at` on a delivered item that has none, with its change_log row. */
+async function markItemRead(
+  c: SqlConnection,
+  deps: DataDeps,
+  ownerId: string,
+  id: string,
+  now: string,
+): Promise<void> {
+  await c.run(
+    `UPDATE reminder_occurrences SET read_at = ?, updated_at = ?
+      WHERE owner_id = ? AND id = ? AND read_at IS NULL`,
+    [now, now, ownerId, id],
+  );
+  await recordChange(c, deps, {
+    ownerId,
+    entityType: 'reminder_occurrence',
+    entityId: id,
+    entityVersion: 1,
+    action: 'reminder_occurrence.read',
+    fields: ['readAt'],
+  });
+}
+
+/** What `snooze` needs beyond the item: its key, dose, schedule and source. */
+interface SnoozeRow {
+  schedule_id: string;
+  occurrence_key: string;
+  dose_occurrence_id: string | null;
+  custom_done_at: string | null;
+  schedule_version: number;
+  enabled: 0 | 1;
+  suppressed_by_archive: 0 | 1;
+  source_id: string;
 }
 
 interface Probe {
@@ -227,30 +274,110 @@ export function createInboxRepository(
         if (runPass) await reconcile(c, deps, ownerId, adapters);
         // Re-read inside the write: the pass may have suppressed it, and only a shown item is read.
         const item = await readOpenable(c, ownerId, id);
-        if (item && item.readAt === null) {
-          await c.run(
-            `UPDATE reminder_occurrences SET read_at = ?, updated_at = ?
-              WHERE owner_id = ? AND id = ? AND read_at IS NULL`,
-            [now, now, ownerId, id],
-          );
-          await recordChange(c, deps, {
-            ownerId,
-            entityType: 'reminder_occurrence',
-            entityId: id,
-            entityVersion: 1,
-            action: 'reminder_occurrence.read',
-            fields: ['readAt'],
-          });
-        }
+        if (item && item.readAt === null) await markItemRead(c, deps, ownerId, id, now);
         return answer(c, id);
       });
     },
 
-    // RM-04 Tasks 4–5.
-    async snooze() {
-      throw new Error('not implemented');
+    async snooze(id) {
+      if (typeof id !== 'string' || !UUID.test(id)) throw notFound();
+      const nowDate = deps.now();
+      const now = nowDate.toISOString();
+      const triggerAt = new Date(nowDate.getTime() + SNOOZE_MS).toISOString();
+
+      // One write: every refusal throws inside it, so a refused snooze commits nothing.
+      return db.write(INBOX_TABLES, async (c) => {
+        // 1. Only a delivered item of a pet that isn't archived (dismissed or not).
+        const item = await readOpenable(c, ownerId, id);
+        if (!item) throw notFound();
+
+        // 2. At most one follow-up per item (the unique `snoozed_from_id`).
+        const existing = await c.get<{ id: string; trigger_at_utc: string; state: string }>(
+          `SELECT id, trigger_at_utc, state FROM reminder_occurrences
+            WHERE owner_id = ? AND snoozed_from_id = ?`,
+          [ownerId, id],
+        );
+        if (existing?.state === 'PENDING') {
+          return { id: existing.id, triggerAt: existing.trigger_at_utc };
+        }
+        if (existing?.state === 'AVAILABLE') {
+          throw conflict('This reminder was already snoozed. Snooze the newer one instead.', item);
+        }
+        if (existing) throw conflict("This reminder can't be snoozed again.", item);
+
+        const row = (await c.get<SnoozeRow>(
+          `SELECT o.schedule_id, o.occurrence_key, o.dose_occurrence_id, o.custom_done_at,
+                  s.schedule_version, s.enabled, s.suppressed_by_archive,
+                  COALESCE(s.custom_reminder_id, s.care_record_id) AS source_id
+             FROM reminder_occurrences o
+             JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
+            WHERE o.owner_id = ? AND o.id = ?`,
+          [ownerId, id],
+        ))!;
+
+        // 3.
+        if (item.kind === 'CUSTOM' && row.custom_done_at !== null) {
+          throw conflict('This reminder is already done.', item);
+        }
+
+        // 4. The source must still want the chain's root, as the reminder pass would see it.
+        const root = rootKey(row.occurrence_key);
+        const ctx = await sourceContext(c, ownerId, nowDate);
+        const adapter = adapters.find((a) => a.kind === item.kind);
+        const desired =
+          ctx && adapter
+            ? (await adapter.desired(c, ctx)).find(
+                (d) =>
+                  d.source.kind === item.kind &&
+                  d.source.id === row.source_id &&
+                  d.occurrenceKey === root,
+              )
+            : undefined;
+        if (!desired || row.enabled === 0 || row.suppressed_by_archive === 1) {
+          throw conflict('This reminder is no longer available.', item);
+        }
+
+        // 5. The pass would suppress a follow-up that fires once the next reminder is due.
+        if (desired.expiresAt != null && desired.expiresAt <= triggerAt) {
+          throw conflict(
+            "The next reminder is due before then, so this one can't be snoozed.",
+            item,
+          );
+        }
+
+        const followUpId = deps.newId();
+        await c.run(
+          `INSERT INTO reminder_occurrences
+             (id, owner_id, schedule_id, schedule_version, occurrence_key, dose_occurrence_id,
+              trigger_at_utc, state, snoozed_from_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?)`,
+          [
+            followUpId,
+            ownerId,
+            row.schedule_id,
+            row.schedule_version,
+            followUpKey(row.occurrence_key),
+            row.dose_occurrence_id,
+            triggerAt,
+            id,
+            now,
+            now,
+          ],
+        );
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'reminder_occurrence',
+          entityId: followUpId,
+          entityVersion: 1,
+          action: 'reminder_occurrence.snoozed',
+          fields: ['snoozedFromId', 'triggerAt'],
+        });
+        if (item.readAt === null) await markItemRead(c, deps, ownerId, id, now);
+        return { id: followUpId, triggerAt };
+      });
     },
 
+    // RM-04 Task 5.
     async markDone() {
       throw new Error('not implemented');
     },
