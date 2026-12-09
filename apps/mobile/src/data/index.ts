@@ -51,6 +51,11 @@ export type {
   Appointment,
   AppointmentStatus,
   AppointmentOverlap,
+  AppointmentView,
+  AppointmentHistoryStatus,
+  AppointmentListQuery,
+  AppointmentListItem,
+  AppointmentPage,
   CreateAppointmentInput,
 } from './types';
 export type { AppointmentRepository } from './appointments/appointment-repository';
