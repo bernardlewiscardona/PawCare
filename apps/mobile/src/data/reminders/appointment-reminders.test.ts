@@ -148,6 +148,20 @@ describe('appointment reminders in the reminder pass', () => {
     expect((await pending(v.id)).map((r) => r.trigger_at_utc)).toEqual([plus(v.startsAt, -60)]);
   });
 
+  it.each([1440, 60] as const)(
+    'makes no reminder for a visit under an hour away (lead %i)',
+    async (lead) => {
+      const { visit, pass, db, useLead } = await setup();
+      await useLead(lead);
+      const v = await visit(30);
+      await expect(pass()).resolves.toBeDefined();
+      const schedules = await db.read((c) =>
+        c.all('SELECT id FROM reminder_schedules WHERE care_record_id = ?', [v.id]),
+      );
+      expect(schedules).toEqual([]);
+    },
+  );
+
   it('reminds an hour before a visit saved inside the lead time', async () => {
     const { visit, pass, pending } = await setup();
     const v = await visit(3 * 60);
