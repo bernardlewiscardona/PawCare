@@ -39,7 +39,9 @@ async function setup() {
     });
   };
   const sql = (query: string, params: SqlValue[]) =>
-    data.db.write(['appointments', 'pets', 'care_records'], (c) => c.run(query, params));
+    data.db.write(['appointments', 'pets', 'care_records', 'reminder_occurrences'], (c) =>
+      c.run(query, params),
+    );
   /** Every occurrence of a visit's reminders, newest version first. */
   const rows = (recordId: string) =>
     data.db.read((c) =>
@@ -177,5 +179,81 @@ describe('appointment reminders in the reminder pass', () => {
     await owner.update({ version, timeZone: 'America/New_York' });
     await pass();
     expect((await pending(v.id)).map((r) => r.trigger_at_utc)).toEqual([plus(v.startsAt, -1440)]);
+  });
+});
+
+describe('checkSource for appointment reminders', () => {
+  /** A visit two days out whose reminder was delivered a minute after it fired. */
+  async function delivered() {
+    const t = await setup();
+    const v = await t.visit(48 * 60);
+    await t.pass();
+    await t.pass(plus(v.startsAt, -1439));
+    const [row] = await t.rows(v.id);
+    expect(row!.state).toBe('AVAILABLE');
+    return { ...t, v, occurrenceId: row!.id };
+  }
+
+  it("points to a pending reminder's visit", async () => {
+    const { visit, pass, pending, reminders, pet } = await setup();
+    const v = await visit(48 * 60);
+    await pass();
+    const [row] = await pending(v.id);
+    expect(await reminders.checkSource(row!.id)).toEqual({
+      available: true,
+      kind: 'APPOINTMENT',
+      petId: pet.id,
+      appointmentId: v.id,
+    });
+  });
+
+  it('still points to the visit after it starts', async () => {
+    const { remindersAt, v, occurrenceId } = await delivered();
+    expect(await remindersAt(plus(v.startsAt, 10)).checkSource(occurrenceId)).toMatchObject({
+      available: true,
+      appointmentId: v.id,
+    });
+  });
+
+  it.each(['CANCELED', 'COMPLETED', 'MISSED'])(
+    'is unavailable once the visit is %s',
+    async (status) => {
+      const { reminders, sql, v, occurrenceId, ownerId } = await delivered();
+      const outcome = status === 'CANCELED' ? [null, null] : [plus(v.startsAt, 60), ownerId];
+      await sql(
+        'UPDATE appointments SET status = ?, outcome_recorded_at = ?, outcome_actor_id = ? WHERE record_id = ?',
+        [status, ...outcome, v.id],
+      );
+      expect(await reminders.checkSource(occurrenceId)).toEqual({ available: false });
+    },
+  );
+
+  it('is unavailable once the pet is archived', async () => {
+    const { reminders, sql, pet, occurrenceId } = await delivered();
+    await sql('UPDATE pets SET archived_at = ? WHERE id = ?', [NOW, pet.id]);
+    expect(await reminders.checkSource(occurrenceId)).toEqual({ available: false });
+  });
+
+  it('still points to a visit that moved after its reminder was shown', async () => {
+    const { reminders, sql, v, occurrenceId, pass } = await delivered();
+    const newStart = plus(v.startsAt, 24 * 60);
+    await sql('UPDATE appointments SET starts_at_utc = ?, ends_at_utc = ? WHERE record_id = ?', [
+      newStart,
+      plus(newStart, 30),
+      v.id,
+    ]);
+    await pass(plus(v.startsAt, -1438));
+    expect(await reminders.checkSource(occurrenceId)).toMatchObject({
+      available: true,
+      appointmentId: v.id,
+    });
+  });
+
+  it('is unavailable for a malformed key', async () => {
+    const { reminders, sql, occurrenceId } = await delivered();
+    await sql("UPDATE reminder_occurrences SET occurrence_key = 'appointment:x' WHERE id = ?", [
+      occurrenceId,
+    ]);
+    expect(await reminders.checkSource(occurrenceId)).toEqual({ available: false });
   });
 });

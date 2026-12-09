@@ -35,6 +35,7 @@ const CURRENT_VERSION =
   's.owner_id = o.owner_id AND s.id = o.schedule_id AND s.schedule_version = o.schedule_version';
 const VACCINE_KEY = /^vaccine-due:([^:]+):(\d{4}-\d{2}-\d{2})$/;
 const DOSE_KEY = /^dose:([0-9a-f-]{36})$/;
+const APPOINTMENT_KEY = /^appointment:([0-9a-f-]{36}):(\d{4}-\d{2}-\d{2}T[\d:.]+Z)$/;
 const CUSTOM_KEY = /^custom:([0-9a-f-]{36}):(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2})?$/;
 const marks = (n: number) => Array.from({ length: n }, () => '?').join(', ');
 
@@ -139,7 +140,7 @@ export async function checkSourceIn(
        FROM reminder_occurrences o
        JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
       WHERE o.owner_id = ? AND o.id = ? AND o.state IN ('PENDING', 'AVAILABLE')
-        AND (s.care_record_kind IN ('VACCINE', 'PRESCRIPTION')
+        AND (s.care_record_kind IN ('VACCINE', 'PRESCRIPTION', 'APPOINTMENT')
              OR s.custom_reminder_id IS NOT NULL)`,
     [ownerId, occurrenceId],
   );
@@ -178,6 +179,23 @@ export async function checkSourceIn(
       petId: row.pet_id,
       customReminderId: occ.source_id,
     };
+  }
+
+  if (occ.kind === 'APPOINTMENT') {
+    // Any start this visit had: a reminder shown before a move (AP-03) still leads to the visit.
+    const key = APPOINTMENT_KEY.exec(occurrenceKey);
+    if (!key || key[1] !== occ.source_id) return unavailable;
+    const row = await c.get<{ pet_id: string }>(
+      `SELECT a.pet_id AS pet_id
+         FROM appointments a
+         JOIN pets p ON p.owner_id = a.owner_id AND p.id = a.pet_id
+        WHERE a.owner_id = ? AND a.record_id = ? AND a.status = 'PLANNED'
+          AND p.archived_at IS NULL`,
+      [ownerId, occ.source_id],
+    );
+    return row
+      ? { available: true, kind: 'APPOINTMENT', petId: row.pet_id, appointmentId: occ.source_id }
+      : unavailable;
   }
 
   if (occ.kind === 'PRESCRIPTION') {
