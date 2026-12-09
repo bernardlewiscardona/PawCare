@@ -1,5 +1,6 @@
 import {
   appointmentInterval,
+  checkAppointmentDate,
   checkDate,
   checkDurationMinutes,
   checkTimeZone,
@@ -126,7 +127,13 @@ function normalizeAppointment(dto: CreateAppointmentInput, now: Date): Appointme
   const location = optional(dto.location, (v) => take('location', normalizeAppointmentLocation(v)));
   const notes = optional(dto.notes, (v) => take('notes', normalizeAppointmentNotes(v)));
   const timeZone = take('timeZone', checkTimeZone(dto.timeZone));
-  const date = take('startDate', checkDate(dto.startDate));
+  // A past date is reported on the date; an earlier time today on the time.
+  const date = take(
+    'startDate',
+    timeZone === undefined
+      ? checkDate(dto.startDate)
+      : checkAppointmentDate(dto.startDate, timeZone, now),
+  );
   const duration = take('durationMinutes', checkDurationMinutes(dto.durationMinutes));
 
   let interval: { startsAt: string; endsAt: string } | undefined;

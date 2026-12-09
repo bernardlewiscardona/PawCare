@@ -1,7 +1,7 @@
 import { checkReminderStart, type RepeatedChoice } from './custom-reminder-rules.js';
 import { isRuleError, type RuleError } from './errors.js';
 import { localDate } from './local-date.js';
-import { normalizeOptionalText } from './pet-rules.js';
+import { checkDate, normalizeOptionalText } from './pet-rules.js';
 import { localClockTime } from './zone-time.js';
 
 /** AP-01: an owner-entered visit in the diary. PawCare never books or confirms it. */
@@ -50,6 +50,13 @@ export function checkDurationMinutes(value: number): number | RuleError {
   return Number.isInteger(value) && value >= 1 && value <= APPOINTMENT_MAX_MINUTES
     ? value
     : { error: 'Enter a length of 1–480 minutes.' };
+}
+
+/** The start date: a real date that is today or later in the visit's `zone`. */
+export function checkAppointmentDate(value: string, zone: string, now: Date): string | RuleError {
+  const date = checkDate(value);
+  if (isRuleError(date)) return date;
+  return date < localDate(zone, now) ? { error: 'Choose today or a later date.' } : date;
 }
 
 /**
