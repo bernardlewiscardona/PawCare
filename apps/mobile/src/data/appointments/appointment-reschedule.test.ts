@@ -287,6 +287,74 @@ describe('appointments: reschedule', () => {
     expect(saved).toMatchObject({ notes: 'n', startsAt: '2027-01-10T15:00:00.000Z' });
   });
 
+  it('reports a malformed time next to a past date', async () => {
+    const { appointments, seedPast } = await setup();
+    const id = await seedPast();
+    const e = await rejection(appointments.update({ id, version: 1, startTime: '9:00' }));
+    expect(fieldsOf(e)).toEqual({
+      startDate: ['Choose today or a later date.'],
+      startTime: ['Enter a time between 00:00 and 23:59.'],
+    });
+  });
+
+  it('keeps the local date as the occurrence date across UTC midnight', async () => {
+    const { appointments, db, valid } = await setup();
+    const occurrence = async (id: string) =>
+      (await db.read((c) =>
+        c.get<{ d: string }>('SELECT occurrence_date AS d FROM care_records WHERE id = ?', [id]),
+      ))!.d;
+    // 21:00 in New York is 01:00 UTC the next day.
+    const evening = await appointments.create(valid);
+    const moved = await appointments.update({
+      id: evening.id,
+      version: 1,
+      startDate: '2027-07-20',
+      startTime: '21:00',
+    });
+    expect(moved.startsAt).toBe('2027-07-21T01:00:00.000Z');
+    expect(await occurrence(evening.id)).toBe('2027-07-20');
+    // 09:00 in Auckland is 21:00 UTC the day before.
+    const morning = await appointments.create({ ...valid, confirmOverlap: true });
+    const rezoned = await appointments.update({
+      id: morning.id,
+      version: 1,
+      timeZone: 'Pacific/Auckland',
+    });
+    expect(rezoned.startsAt).toBe('2027-07-14T21:00:00.000Z');
+    expect(await occurrence(morning.id)).toBe('2027-07-15');
+  });
+
+  it('refuses a zone change on a Needs Update visit on the date', async () => {
+    const { appointments, seedPast } = await setup();
+    const id = await seedPast();
+    const e = await rejection(
+      appointments.update({ id, version: 1, timeZone: 'America/New_York' }),
+    );
+    expect(fieldsOf(e)).toEqual({ startDate: ['Choose today or a later date.'] });
+  });
+
+  it("takes today from the visit's zone, not the owner's", async () => {
+    // 20:00 UTC: already 10 December for the owner (Asia/Manila), still 9 December in New York.
+    const data = await openReadyTestData({ now: new Date('2026-12-09T20:00:00Z') });
+    const pet = await data.pets.create({ name: 'Mochi', species: 'CAT' });
+    const visit = await data.appointments.create({
+      petId: pet.id,
+      title: 'Annual checkup',
+      providerName: 'Harbor Vet',
+      startDate: '2026-12-12',
+      startTime: '09:00',
+      timeZone: 'America/New_York',
+      durationMinutes: 45,
+    });
+    const moved = await data.appointments.update({
+      id: visit.id,
+      version: 1,
+      startDate: '2026-12-09',
+      startTime: '18:00',
+    });
+    expect(moved.startsAt).toBe('2026-12-09T23:00:00.000Z');
+  });
+
   it("doesn't raise schedule_version for a length change", async () => {
     const { appointments, valid, scheduleVersion } = await setup();
     const future = await appointments.create(valid);
@@ -340,6 +408,25 @@ describe('appointments: reschedule and reminders', () => {
       },
     ]);
     expect(after.find((r) => r.occurrence_key === oldKey)?.state).not.toBe('PENDING');
+  });
+
+  it('reminds a Needs Update visit moved to the future', async () => {
+    const { appointments, pass, rows, seedPast } = await reminders();
+    const id = await seedPast();
+    const moved = await appointments.update({
+      id,
+      version: 1,
+      startDate: '2026-12-12',
+      startTime: '12:00',
+    });
+    await pass();
+    expect((await rows(id)).filter((r) => r.state === 'PENDING')).toEqual([
+      {
+        occurrence_key: appointmentKey(id, moved.startsAt),
+        trigger_at_utc: '2026-12-11T12:00:00.000Z',
+        state: 'PENDING',
+      },
+    ]);
   });
 
   it('adds no reminder after a details edit of a past visit', async () => {
