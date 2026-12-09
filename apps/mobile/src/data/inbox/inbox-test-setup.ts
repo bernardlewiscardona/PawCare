@@ -16,6 +16,9 @@ export const CUSTOM_FIRES = '2026-12-03T07:00:00.000Z';
 /** A daily dose at 20:00 Manila; the next one is a day later. */
 export const DOSE_FIRES = '2026-12-03T12:00:00.000Z';
 export const NEXT_DOSE = '2026-12-04T12:00:00.000Z';
+/** A visit at 09:00 Manila on 4 Dec, and its reminder 24 hours before (the default lead). */
+export const APPOINTMENT_STARTS = '2026-12-04T01:00:00.000Z';
+export const APPOINTMENT_FIRES = '2026-12-03T01:00:00.000Z';
 
 /** `minutes` after `iso`, as stored. */
 export const plus = (iso: string, minutes: number) =>
@@ -45,7 +48,9 @@ export async function setupInbox() {
   /** One reminder pass with the clock at `iso`. */
   const pass = (iso: string) => remindersAt(iso).reconcile();
   const sql = (query: string, params: SqlValue[] = []) =>
-    data.db.write(['pets', 'care_records', 'reminder_occurrences'], (c) => c.run(query, params));
+    data.db.write(['pets', 'care_records', 'appointments', 'reminder_occurrences'], (c) =>
+      c.run(query, params),
+    );
   const occurrence = (id: string) =>
     data.db.read(
       async (c) =>
@@ -125,6 +130,25 @@ export async function setupInbox() {
     };
   };
 
+  /** The Annual checkup at APPOINTMENT_STARTS, planned by a pass at START. */
+  const addAppointment = async () => {
+    const appointment = await data.appointments.create({
+      petId: pet.id,
+      title: 'Annual checkup',
+      providerName: 'Harbor Vet',
+      startDate: '2026-12-04',
+      startTime: '09:00',
+      timeZone: 'Asia/Manila',
+      durationMinutes: 30,
+    });
+    await pass(START);
+    return {
+      appointment,
+      triggerAt: APPOINTMENT_FIRES,
+      row: () => occurrenceFor(appointment.id, APPOINTMENT_FIRES),
+    };
+  };
+
   /** Each `fired…` adds its source and runs a pass a minute after the trigger (or at `at`). */
   const firedCustom = async (options: Parameters<typeof addCustom>[0] & { at?: string } = {}) => {
     const added = await addCustom(options);
@@ -133,6 +157,11 @@ export async function setupInbox() {
   };
   const firedVaccine = async (at = plus(VACCINE_FIRES, 1)) => {
     const added = await addVaccine();
+    await pass(at);
+    return { ...added, occ: await added.row() };
+  };
+  const firedAppointment = async (at = plus(APPOINTMENT_FIRES, 1)) => {
+    const added = await addAppointment();
     await pass(at);
     return { ...added, occ: await added.row() };
   };
@@ -203,9 +232,11 @@ export async function setupInbox() {
     addCustom,
     addVaccine,
     addDose,
+    addAppointment,
     firedCustom,
     firedVaccine,
     firedDose,
+    firedAppointment,
     customRemindersAt,
     prescriptionsAt,
     dosesAt,

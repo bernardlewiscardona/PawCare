@@ -52,6 +52,10 @@ export interface InboxRepository {
   dismiss(id: string): Promise<void>;
 }
 
+/** RM-04-AP: a snooze would fire at or after the visit's start (or the visit has started). */
+export const APPOINTMENT_SNOOZE_MESSAGE =
+  "The visit starts before then, so this reminder can't be snoozed.";
+
 /** A snooze is exactly 15 minutes. */
 const SNOOZE_MS = 15 * 60 * 1000;
 
@@ -94,10 +98,14 @@ const FROM_DELIVERED = `
   LEFT JOIN prescriptions rx
     ON s.care_record_kind = 'PRESCRIPTION' AND rx.owner_id = s.owner_id
    AND rx.record_id = s.care_record_id
+  LEFT JOIN appointments ap
+    ON s.care_record_kind = 'APPOINTMENT' AND ap.owner_id = s.owner_id
+   AND ap.record_id = s.care_record_id
   JOIN pets p ON p.owner_id = o.owner_id
    AND p.id = CASE WHEN s.custom_reminder_id IS NOT NULL THEN cr.pet_id ELSE r.pet_id END
   WHERE o.owner_id = ? AND o.state = 'AVAILABLE' AND p.archived_at IS NULL
-    AND (s.custom_reminder_id IS NOT NULL OR s.care_record_kind IN ('VACCINE', 'PRESCRIPTION'))`;
+    AND (s.custom_reminder_id IS NOT NULL
+      OR s.care_record_kind IN ('VACCINE', 'PRESCRIPTION', 'APPOINTMENT'))`;
 
 /** What the list and the unread count show: delivered and not dismissed. */
 const FROM_VISIBLE = `${FROM_DELIVERED} AND o.dismissed_at IS NULL`;
@@ -109,6 +117,7 @@ const ITEM_COLUMNS = `
          p.id AS pet_id, p.name AS pet_name,
          CASE WHEN s.custom_reminder_id IS NOT NULL THEN cr.title
               WHEN s.care_record_kind = 'VACCINE' THEN v.vaccine_name
+              WHEN s.care_record_kind = 'APPOINTMENT' THEN ap.title
               ELSE rx.medication_name END AS title,
          o.trigger_at_utc, o.available_at, o.read_at, o.custom_done_at, o.snoozed_from_id,
          (SELECT f.trigger_at_utc FROM reminder_occurrences f
@@ -334,6 +343,18 @@ export function createInboxRepository(
         // 3.
         if (item.kind === 'CUSTOM' && row.custom_done_at !== null) {
           throw conflict('This reminder is already done.', item);
+        }
+
+        // 4a. A visit reminder never outlives the visit's start: say so in the visit's terms.
+        if (item.kind === 'APPOINTMENT') {
+          const visit = await c.get<{ starts_at_utc: string }>(
+            `SELECT starts_at_utc FROM appointments
+              WHERE owner_id = ? AND record_id = ? AND status = 'PLANNED'`,
+            [ownerId, row.source_id],
+          );
+          if (visit && visit.starts_at_utc <= triggerAt) {
+            throw conflict(APPOINTMENT_SNOOZE_MESSAGE, item);
+          }
         }
 
         // 4. The source must still want the chain's root, as the reminder pass would see it.

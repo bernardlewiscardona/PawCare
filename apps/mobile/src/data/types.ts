@@ -532,7 +532,7 @@ export interface CustomReminderPage {
 export interface InboxItem {
   /** The occurrence's ID. */
   id: string;
-  kind: 'VACCINE' | 'PRESCRIPTION' | 'CUSTOM';
+  kind: 'VACCINE' | 'PRESCRIPTION' | 'CUSTOM' | 'APPOINTMENT';
   petId: string;
   petName: string;
   /** Vaccine name, medication name or custom reminder title. */
