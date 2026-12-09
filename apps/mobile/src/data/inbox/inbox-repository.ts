@@ -37,7 +37,18 @@ export interface InboxRepository {
    * dismissed item can be snoozed; the follow-up is not dismissed. Never changes care.
    */
   snooze(id: string): Promise<SnoozeResult>;
+  /**
+   * Marks a delivered custom reminder done, with every delivered row of its snooze chain, and
+   * cancels a pending follow-up. Vaccine and dose items → `CONFLICT` (record care from its own
+   * screen). Already done → the item unchanged. Unknown, malformed, another owner's, not delivered
+   * or an archived pet's → `NOT_FOUND`. Does not re-check the custom reminder; never changes care.
+   */
   markDone(id: string): Promise<InboxItem>;
+  /**
+   * Hides a delivered reminder of any kind from the inbox (and marks it read); the row is kept.
+   * Already dismissed → no change. A pending follow-up is left alone. Same `NOT_FOUND` rules as
+   * `markDone`. Never changes care.
+   */
   dismiss(id: string): Promise<void>;
 }
 
@@ -377,13 +388,94 @@ export function createInboxRepository(
       });
     },
 
-    // RM-04 Task 5.
-    async markDone() {
-      throw new Error('not implemented');
+    async markDone(id) {
+      if (typeof id !== 'string' || !UUID.test(id)) throw notFound();
+      const now = deps.now().toISOString();
+
+      return db.write(INBOX_TABLES, async (c) => {
+        const item = await readOpenable(c, ownerId, id);
+        if (!item) throw notFound();
+        if (item.kind !== 'CUSTOM') {
+          throw conflict(
+            'Only your own reminders can be marked Done. Record this care from its own screen.',
+            item,
+          );
+        }
+        if (item.doneAt !== null) return item;
+
+        // The chain: this schedule's rows that share the item's root key.
+        const own = (await c.get<{ schedule_id: string; occurrence_key: string }>(
+          'SELECT schedule_id, occurrence_key FROM reminder_occurrences WHERE owner_id = ? AND id = ?',
+          [ownerId, id],
+        ))!;
+        const root = rootKey(own.occurrence_key);
+        const rows = await c.all<{
+          id: string;
+          occurrence_key: string;
+          state: string;
+          read_at: string | null;
+          custom_done_at: string | null;
+        }>(
+          `SELECT id, occurrence_key, state, read_at, custom_done_at FROM reminder_occurrences
+            WHERE owner_id = ? AND schedule_id = ?`,
+          [ownerId, own.schedule_id],
+        );
+        for (const row of rows.filter((r) => rootKey(r.occurrence_key) === root)) {
+          if (row.state === 'PENDING') {
+            // A follow-up nobody needs now. A state change, not a user-visible edit: no log row.
+            await c.run(
+              `UPDATE reminder_occurrences SET state = 'CANCELED', updated_at = ?
+                WHERE owner_id = ? AND id = ?`,
+              [now, ownerId, row.id],
+            );
+          } else if (row.state === 'AVAILABLE' && row.custom_done_at === null) {
+            await c.run(
+              `UPDATE reminder_occurrences
+                  SET custom_done_at = ?, read_at = COALESCE(read_at, ?), updated_at = ?
+                WHERE owner_id = ? AND id = ?`,
+              [now, now, now, ownerId, row.id],
+            );
+            await recordChange(c, deps, {
+              ownerId,
+              entityType: 'reminder_occurrence',
+              entityId: row.id,
+              entityVersion: 1,
+              action: 'reminder_occurrence.done',
+              fields: row.read_at === null ? ['customDoneAt', 'readAt'] : ['customDoneAt'],
+            });
+          }
+        }
+        return (await readOpenable(c, ownerId, id))!;
+      });
     },
 
-    async dismiss() {
-      throw new Error('not implemented');
+    async dismiss(id) {
+      if (typeof id !== 'string' || !UUID.test(id)) throw notFound();
+      const now = deps.now().toISOString();
+
+      await db.write(INBOX_TABLES, async (c) => {
+        const item = await readOpenable(c, ownerId, id);
+        if (!item) throw notFound();
+        const row = (await c.get<{ dismissed_at: string | null }>(
+          'SELECT dismissed_at FROM reminder_occurrences WHERE owner_id = ? AND id = ?',
+          [ownerId, id],
+        ))!;
+        if (row.dismissed_at !== null) return;
+        await c.run(
+          `UPDATE reminder_occurrences
+              SET dismissed_at = ?, read_at = COALESCE(read_at, ?), updated_at = ?
+            WHERE owner_id = ? AND id = ?`,
+          [now, now, now, ownerId, id],
+        );
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'reminder_occurrence',
+          entityId: id,
+          entityVersion: 1,
+          action: 'reminder_occurrence.dismissed',
+          fields: item.readAt === null ? ['dismissedAt', 'readAt'] : ['dismissedAt'],
+        });
+      });
     },
   };
 }
