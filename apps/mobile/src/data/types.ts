@@ -362,6 +362,11 @@ export type SourceCheck =
     }
   /** RM-03: a custom reminder that is still on, for an active pet. */
   | { available: true; kind: 'CUSTOM'; petId: string; customReminderId: string }
+  /**
+   * RM-02-AP: a reminder for a visit that is still Planned, its pet active; open the visit (after its
+   * start it is in Needs Update, where the outcome is recorded).
+   */
+  | { available: true; kind: 'APPOINTMENT'; petId: string; appointmentId: string }
   | { available: false };
 
 /** A row of the Care Due list (VC-04). Never stored: built from vaccine due dates and doses. */
