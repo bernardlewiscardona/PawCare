@@ -40,7 +40,8 @@ AP-01,Record an upcoming pet appointment,User Story,AP,High,Done,FN-01 PF-02,doc
 AP-01-APP,Appointment form and saved message on the phone data layer,Task,AP,High,Proposed,AP-01 LOCAL-01,docs/spec/epics/AP.md
 AP-02,Browse my appointment diary,User Story,AP,High,Done,AP-01,docs/spec/epics/AP.md
 AP-02-APP,Appointment diary views and detail on the phone data layer,Task,AP,High,Proposed,AP-02 LOCAL-01,docs/spec/epics/AP.md
-AP-03,Edit or reschedule a diary appointment,User Story,AP,High,Proposed,AP-01 RM-02,docs/spec/epics/AP.md
+AP-03,Edit or reschedule a diary appointment,User Story,AP,High,In Review,AP-01 RM-02,docs/spec/epics/AP.md
+AP-03-APP,Appointment edit screen and diary-only message on the phone data layer,Task,AP,High,Proposed,AP-03 LOCAL-01,docs/spec/epics/AP.md
 AP-04,Cancel a recorded appointment,User Story,AP,High,Proposed,AP-01 RM-02,docs/spec/epics/AP.md
 AP-05,Record appointment outcomes,User Story,AP,High,Proposed,AP-01 RM-02,docs/spec/epics/AP.md
 RM-01,Set reminder preferences and device permissions,User Story,RM,High,Done,PF-01,docs/spec/epics/RM.md
