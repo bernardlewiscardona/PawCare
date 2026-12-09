@@ -541,7 +541,10 @@ export interface InboxItem {
   readAt: string | null;
   /** CUSTOM only; null otherwise. */
   doneAt: string | null;
-  /** The pending follow-up's trigger; null when there is none. */
+  /**
+   * The pending follow-up's trigger; null when there is none or it already fired (or was
+   * canceled).
+   */
   snoozedUntil: string | null;
   /** Set on a follow-up: the item it follows. */
   snoozedFromId: string | null;

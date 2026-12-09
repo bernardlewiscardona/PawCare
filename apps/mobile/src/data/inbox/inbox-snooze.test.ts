@@ -67,6 +67,40 @@ const schedule = (t: Setup, occurrenceId: string) =>
       ))!,
   );
 
+/** The schedule version an occurrence row belongs to. */
+const versionOf = (t: Setup, id: string) =>
+  t.db.read(
+    async (c) =>
+      (await c.get<{ schedule_version: number }>(
+        'SELECT schedule_version FROM reminder_occurrences WHERE id = ?',
+        [id],
+      ))!.schedule_version,
+  );
+
+/**
+ * A follow-up carried into schedule version 2: still pending and shown as `snoozedUntil`, then
+ * delivered a minute after its trigger.
+ */
+async function expectCarried(
+  t: Setup,
+  itemId: string,
+  followUp: { id: string; triggerAt: string },
+  now: string,
+): Promise<void> {
+  expect((await t.occurrence(followUp.id)).state).toBe('PENDING');
+  expect((await schedule(t, itemId)).schedule_version).toBe(2);
+  expect(await versionOf(t, followUp.id)).toBe(2);
+  const page = await t.inboxAt(now).list();
+  expect(page.data.find((i) => i.id === itemId)?.snoozedUntil).toBe(followUp.triggerAt);
+
+  const delivered = plus(followUp.triggerAt, 1);
+  await t.pass(delivered);
+  expect(await t.occurrence(followUp.id)).toMatchObject({
+    state: 'AVAILABLE',
+    available_at: delivered,
+  });
+}
+
 /** What a refused snooze must leave as it was. */
 const inboxSnapshot = (t: Setup) =>
   t.db.read(async (c) => ({
@@ -243,15 +277,7 @@ describe('inbox: snooze', () => {
     expect((await t.occurrence(occ.id)).state).toBe('AVAILABLE');
 
     const followUp = await t.inboxAt(plus(CUSTOM_FIRES, 4)).snooze(occ.id);
-    const versionOf = (id: string) =>
-      t.db.read(
-        async (c) =>
-          (await c.get<{ schedule_version: number }>(
-            'SELECT schedule_version FROM reminder_occurrences WHERE id = ?',
-            [id],
-          ))!.schedule_version,
-      );
-    expect(await versionOf(followUp.id)).toBe(2);
+    expect(await versionOf(t, followUp.id)).toBe(2);
 
     await t.pass(plus(CUSTOM_FIRES, 10));
     expect((await t.occurrence(followUp.id)).state).toBe('PENDING');
@@ -260,6 +286,67 @@ describe('inbox: snooze', () => {
       state: 'AVAILABLE',
       available_at: plus(CUSTOM_FIRES, 20),
     });
+  });
+
+  it('carries a follow-up snoozed after a time edit but before the pass into the new version', async () => {
+    const t = await setupInbox();
+    const { reminder, occ } = await firedDaily(t);
+    await t
+      .customRemindersAt(plus(CUSTOM_FIRES, 2))
+      .update({ id: reminder.id, version: reminder.version, startTime: '16:00' });
+    const followUp = await t.inboxAt(plus(CUSTOM_FIRES, 3)).snooze(occ.id);
+    expect(await versionOf(t, followUp.id)).toBe(1);
+
+    await t.pass(plus(CUSTOM_FIRES, 4));
+    await expectCarried(t, occ.id, followUp, plus(CUSTOM_FIRES, 5));
+  });
+
+  it('carries a pending follow-up into the new version when the time is edited later', async () => {
+    const t = await setupInbox();
+    const { reminder, occ } = await firedDaily(t);
+    const followUp = await t.inboxAt(plus(CUSTOM_FIRES, 2)).snooze(occ.id);
+    await t.pass(plus(CUSTOM_FIRES, 3));
+    expect((await t.occurrence(followUp.id)).state).toBe('PENDING');
+    expect(await versionOf(t, followUp.id)).toBe(1);
+
+    await t
+      .customRemindersAt(plus(CUSTOM_FIRES, 5))
+      .update({ id: reminder.id, version: reminder.version, startTime: '16:00' });
+    await t.pass(plus(CUSTOM_FIRES, 6));
+    await expectCarried(t, occ.id, followUp, plus(CUSTOM_FIRES, 7));
+  });
+
+  it('still cancels a follow-up whose root is no longer wanted after a time edit', async () => {
+    // Turned off as well: the source wants nothing, so step 4 cancels the follow-up.
+    const off = await setupInbox();
+    const daily = await firedDaily(off);
+    const offFollowUp = await off.inboxAt(plus(CUSTOM_FIRES, 2)).snooze(daily.occ.id);
+    const edited = await off
+      .customRemindersAt(plus(CUSTOM_FIRES, 3))
+      .update({ id: daily.reminder.id, version: daily.reminder.version, startTime: '16:00' });
+    await off
+      .customRemindersAt(plus(CUSTOM_FIRES, 4))
+      .setEnabled({ id: edited.id, version: edited.version, enabled: false });
+    await off.pass(plus(CUSTOM_FIRES, 5));
+    expect((await off.occurrence(offFollowUp.id)).state).toBe('CANCELED');
+    const page = await off.inboxAt(plus(CUSTOM_FIRES, 5)).list();
+    expect(page.data.find((i) => i.id === daily.occ.id)?.snoozedUntil).toBeNull();
+
+    // A root outside the source's window while the schedule moves: left behind and canceled.
+    const t = await setupInbox();
+    const { reminder, occ } = await firedDaily(t);
+    const followUp = await t.inboxAt(plus(CUSTOM_FIRES, 2)).snooze(occ.id);
+    await t.sql('UPDATE reminder_occurrences SET occurrence_key = ? WHERE id = ?', [
+      `custom:${reminder.id}:2026-11-01~snooze:1`,
+      followUp.id,
+    ]);
+    await t
+      .customRemindersAt(plus(CUSTOM_FIRES, 3))
+      .update({ id: reminder.id, version: reminder.version, startTime: '16:00' });
+    await t.pass(plus(CUSTOM_FIRES, 4));
+    expect((await schedule(t, occ.id)).schedule_version).toBe(2);
+    expect(await versionOf(t, followUp.id)).toBe(1);
+    expect((await t.occurrence(followUp.id)).state).toBe('CANCELED');
   });
 
   it('refuses when the next reminder is due first', async () => {

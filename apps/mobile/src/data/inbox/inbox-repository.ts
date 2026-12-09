@@ -281,13 +281,18 @@ export function createInboxRepository(
       // Nothing to write: answer from a read, so watchers aren't woken for nothing.
       if (!runPass && !markRead) return db.read((c) => answer(c, id));
 
-      return db.write(runPass ? PASS_TABLES : INBOX_TABLES, async (c) => {
-        if (runPass) await reconcile(c, deps, ownerId, adapters);
-        // Re-read inside the write: the pass may have suppressed it, and only a shown item is read.
-        const item = await readOpenable(c, ownerId, id);
-        if (item && item.readAt === null) await markItemRead(c, deps, ownerId, id, now);
-        return answer(c, id);
-      });
+      try {
+        return await db.write(runPass ? PASS_TABLES : INBOX_TABLES, async (c) => {
+          if (runPass) await reconcile(c, deps, ownerId, adapters);
+          // Re-read inside the write: the pass may have suppressed it; only a shown item is read.
+          const item = await readOpenable(c, ownerId, id);
+          if (item && item.readAt === null) await markItemRead(c, deps, ownerId, id, now);
+          return answer(c, id);
+        });
+      } catch {
+        // The write rolled back (a source failed in the pass, say): answer from the row as stored.
+        return db.read((c) => answer(c, id));
+      }
     },
 
     async snooze(id) {
