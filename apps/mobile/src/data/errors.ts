@@ -33,8 +33,15 @@ export function profileSetupRequired(message = 'Finish setting up your profile f
 
 /**
  * A warning the owner can override: the screen shows `details.warnings` per field and resends
- * with the named `confirm…` flag (MR-01: `confirmBeforeBirth`).
+ * with the named `confirm…` flag (MR-01: `confirmBeforeBirth`). `extra` adds details, such as
+ * AP-01's `overlaps`.
  */
-export function confirmationRequired(warnings: FieldErrors): DataError {
-  return new DataError(ErrorCode.CONFIRMATION_REQUIRED, 'Confirmation required', { warnings });
+export function confirmationRequired(
+  warnings: FieldErrors,
+  extra: Record<string, unknown> = {},
+): DataError {
+  return new DataError(ErrorCode.CONFIRMATION_REQUIRED, 'Confirmation required', {
+    warnings,
+    ...extra,
+  });
 }

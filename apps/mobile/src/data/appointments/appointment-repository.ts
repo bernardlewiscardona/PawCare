@@ -10,16 +10,17 @@ import {
   normalizeAppointmentProvider,
   normalizeAppointmentTitle,
   normalizeProviderContact,
+  overlapWarning,
   type FieldErrors,
 } from '@pawcare/core';
 import { recordChange } from '../change-log';
 import { insertCareRecord, readActivePet } from '../care-records/care-record';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
-import { notFound, validationFailed } from '../errors';
+import { confirmationRequired, notFound, validationFailed } from '../errors';
 import { UUID } from '../paging';
 import type { SqlConnection } from '../sql';
-import type { Appointment, CreateAppointmentInput } from '../types';
+import type { Appointment, AppointmentOverlap, CreateAppointmentInput } from '../types';
 import { parseCreateAppointmentInput } from './appointment-input';
 
 const MINUTE = 60_000;
@@ -29,7 +30,9 @@ export interface AppointmentRepository {
    * Records a Planned visit for an active pet, with its `care_records` parent and change log in
    * one write. The start is a local date and time in the entered `timeZone`. Errors in order:
    * shape (`VALIDATION_FAILED`), an archived, unknown or another owner's pet (`NOT_FOUND`), then
-   * every field error together (`VALIDATION_FAILED`). Saving books nothing with the clinic.
+   * every field error together (`VALIDATION_FAILED`), then an overlapping Planned visit for the
+   * same pet (`CONFIRMATION_REQUIRED` with `warnings.startTime` and `overlaps`; resend with
+   * `confirmOverlap: true`). Saving books nothing with the clinic.
    */
   create(input: CreateAppointmentInput): Promise<Appointment>;
   /** Any status, archived pets included. Unknown or another owner's → `NOT_FOUND`. */
@@ -151,6 +154,57 @@ function normalizeAppointment(dto: CreateAppointmentInput, now: Date): Appointme
   };
 }
 
+/**
+ * Refuses, unless confirmed, a visit that overlaps another Planned visit for the same pet.
+ * Intervals are half-open, so back-to-back visits don't overlap. A visit already in progress
+ * counts. Nothing about clinic availability is implied.
+ */
+async function checkOverlap(
+  c: SqlConnection,
+  ownerId: string,
+  petId: string,
+  fields: AppointmentFields,
+  confirmed: boolean,
+): Promise<void> {
+  if (confirmed) return;
+  const rows = await c.all<{
+    record_id: string;
+    title: string;
+    starts_at_utc: string;
+    ends_at_utc: string;
+    time_zone: string;
+  }>(
+    `SELECT record_id, title, starts_at_utc, ends_at_utc, time_zone FROM appointments
+     WHERE owner_id = ? AND pet_id = ? AND status = 'PLANNED'
+       AND starts_at_utc < ? AND ends_at_utc > ?
+     ORDER BY starts_at_utc, record_id`,
+    [ownerId, petId, fields.endsAt, fields.startsAt],
+  );
+  if (rows.length === 0) return;
+  const overlaps: AppointmentOverlap[] = rows.map((row) => {
+    const start = localParts(row.starts_at_utc, row.time_zone);
+    const end = localParts(row.ends_at_utc, row.time_zone);
+    return {
+      id: row.record_id,
+      title: row.title,
+      localStartDate: start.date,
+      localStartTime: start.time,
+      localEndDate: end.date,
+      localEndTime: end.time,
+      timeZone: row.time_zone,
+    };
+  });
+  const warnings = rows.map((row) =>
+    overlapWarning({
+      title: row.title,
+      startsAt: row.starts_at_utc,
+      endsAt: row.ends_at_utc,
+      timeZone: row.time_zone,
+    }),
+  );
+  throw confirmationRequired({ startTime: warnings }, { overlaps });
+}
+
 /** The change log's field names: the required ones, then each optional one that was set. */
 function changedFields(fields: AppointmentFields): string[] {
   const names = ['title', 'providerName', 'startsAt', 'endsAt', 'timeZone'];
@@ -172,6 +226,7 @@ export function createAppointmentRepository(
         const pet = await readActivePet(c, ownerId, dto.petId);
         if (!pet) throw notFound();
         const fields = normalizeAppointment(dto, deps.now());
+        await checkOverlap(c, ownerId, pet.id, fields, dto.confirmOverlap === true);
 
         const id = deps.newId();
         const at = deps.now().toISOString();

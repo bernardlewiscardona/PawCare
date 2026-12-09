@@ -50,6 +50,7 @@ export type {
   SnoozeResult,
   Appointment,
   AppointmentStatus,
+  AppointmentOverlap,
   CreateAppointmentInput,
 } from './types';
 export type { AppointmentRepository } from './appointments/appointment-repository';
