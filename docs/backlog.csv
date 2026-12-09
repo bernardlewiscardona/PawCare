@@ -38,7 +38,7 @@ VC-04-APP,Care Due screen and due-item picker on the phone data layer,Task,VC,Hi
 VC-01-EDIT,Correct or void a vaccine and reopen the due item it closed,Task,VC,High,Proposed,VC-01 VC-04,docs/spec/epics/VC.md
 AP-01,Record an upcoming pet appointment,User Story,AP,High,Done,FN-01 PF-02,docs/spec/epics/AP.md
 AP-01-APP,Appointment form and saved message on the phone data layer,Task,AP,High,Proposed,AP-01 LOCAL-01,docs/spec/epics/AP.md
-AP-02,Browse my appointment diary,User Story,AP,High,In Review,AP-01,docs/spec/epics/AP.md
+AP-02,Browse my appointment diary,User Story,AP,High,Done,AP-01,docs/spec/epics/AP.md
 AP-02-APP,Appointment diary views and detail on the phone data layer,Task,AP,High,Proposed,AP-02 LOCAL-01,docs/spec/epics/AP.md
 AP-03,Edit or reschedule a diary appointment,User Story,AP,High,Proposed,AP-01 RM-02,docs/spec/epics/AP.md
 AP-04,Cancel a recorded appointment,User Story,AP,High,Proposed,AP-01 RM-02,docs/spec/epics/AP.md
