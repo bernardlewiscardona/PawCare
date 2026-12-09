@@ -648,13 +648,20 @@ export interface UpdateAppointmentInput {
   providerContact?: string | null;
   location?: string | null;
   notes?: string | null;
-  /** `YYYY-MM-DD` / `HH:MM` in `timeZone` (the stored zone when omitted). */
+  /**
+   * `YYYY-MM-DD` / `HH:MM` in `timeZone` (the stored zone when omitted). Prefill them from the
+   * visit (`localStartDate`, `localStartTime`, `timeZone`), never the phone's zone: a different
+   * zone moves the visit.
+   */
   startDate?: string;
   startTime?: string;
   timeZone?: string;
   /** Whole minutes, 1–480. */
   durationMinutes?: number;
-  /** Needed when the new start time happens twice on its date (clocks go back). */
+  /**
+   * Needed when the new start time happens twice on its date (clocks go back). Send it only when
+   * the owner picks it on this form: on its own it moves a future visit to the other instant.
+   */
   repeated?: 'EARLIER' | 'LATER';
   /** Resend with `true` after the overlap warning to save anyway. */
   confirmOverlap?: boolean;

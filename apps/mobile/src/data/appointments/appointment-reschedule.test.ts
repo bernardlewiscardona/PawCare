@@ -240,6 +240,53 @@ describe('appointments: reschedule', () => {
     expect(e.code).toBe(ErrorCode.CONFIRMATION_REQUIRED);
   });
 
+  it('reports a bad start next to a bad length', async () => {
+    const { appointments, valid } = await setup();
+    const future = await appointments.create(valid);
+    const e = await rejection(
+      appointments.update({
+        id: future.id,
+        version: 1,
+        durationMinutes: 0,
+        startDate: '2026-12-08',
+      }),
+    );
+    expect(Object.keys(fieldsOf(e)).sort()).toEqual(['durationMinutes', 'startDate']);
+  });
+
+  it('reports a bad date next to an unknown zone', async () => {
+    const { appointments, valid } = await setup();
+    const future = await appointments.create(valid);
+    const e = await rejection(
+      appointments.update({
+        id: future.id,
+        version: 1,
+        timeZone: 'Mars/Base',
+        startDate: '2026-13-01',
+      }),
+    );
+    expect(Object.keys(fieldsOf(e)).sort()).toEqual(['startDate', 'timeZone']);
+  });
+
+  it('keeps editing a visit whose stored zone is no longer listed', async () => {
+    const { appointments, db, ownerId, pet } = await setup();
+    // US/Eastern still formats dates but isn't in Intl.supportedValuesOf, like a renamed zone.
+    const id = await seedAppointment(db, ownerId, {
+      petId: pet.id,
+      startsAt: '2027-01-10T15:00:00.000Z',
+      timeZone: 'US/Eastern',
+    });
+    const saved = await appointments.update({
+      id,
+      version: 1,
+      timeZone: 'US/Eastern',
+      startDate: '2027-01-10',
+      startTime: '10:00',
+      notes: 'n',
+    });
+    expect(saved).toMatchObject({ notes: 'n', startsAt: '2027-01-10T15:00:00.000Z' });
+  });
+
   it("doesn't raise schedule_version for a length change", async () => {
     const { appointments, valid, scheduleVersion } = await setup();
     const future = await appointments.create(valid);
