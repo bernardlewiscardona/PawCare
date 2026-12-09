@@ -48,7 +48,11 @@ export type {
   InboxPage,
   InboxOpenResult,
   SnoozeResult,
+  Appointment,
+  AppointmentStatus,
+  CreateAppointmentInput,
 } from './types';
+export type { AppointmentRepository } from './appointments/appointment-repository';
 export type { InboxRepository } from './inbox/inbox-repository';
 export type { CareDueGroup } from '@pawcare/core';
 export { isDelayed } from './reminders/reconcile';

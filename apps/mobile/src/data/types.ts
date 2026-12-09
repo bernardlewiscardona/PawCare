@@ -566,3 +566,50 @@ export interface SnoozeResult {
   id: string;
   triggerAt: string;
 }
+
+/** AP-01: a visit the owner arranged outside PawCare. A diary entry, never a booking. */
+export type AppointmentStatus = 'PLANNED' | 'COMPLETED' | 'CANCELED' | 'MISSED';
+
+export interface Appointment {
+  id: string;
+  petId: string;
+  title: string;
+  providerName: string;
+  /** Plain text the owner entered; not a provider account. */
+  providerContact: string | null;
+  location: string | null;
+  notes: string | null;
+  /** UTC instants. */
+  startsAt: string;
+  endsAt: string;
+  /** The IANA zone the owner entered for the visit (not the owner's zone). */
+  timeZone: string;
+  /** The start in `timeZone`. */
+  localStartDate: string;
+  localStartTime: string;
+  durationMinutes: number;
+  status: AppointmentStatus;
+  provenance: 'OWNER_ENTERED';
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateAppointmentInput {
+  petId: string;
+  title: string;
+  providerName: string;
+  providerContact?: string | null;
+  location?: string | null;
+  notes?: string | null;
+  /** `YYYY-MM-DD` and `HH:MM` in `timeZone`. */
+  startDate: string;
+  startTime: string;
+  timeZone: string;
+  /** Whole minutes, 1–480. */
+  durationMinutes: number;
+  /** Needed when the start time happens twice on its date (clocks go back). */
+  repeated?: 'EARLIER' | 'LATER';
+  /** Resend with `true` after the overlap warning to save anyway. */
+  confirmOverlap?: boolean;
+}
