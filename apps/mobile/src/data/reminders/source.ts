@@ -1,7 +1,7 @@
 import type { SqlConnection } from '../sql';
 import type { ReminderPreferences } from '../types';
 
-export type ReminderKind = 'VACCINE' | 'PRESCRIPTION' | 'CUSTOM';
+export type ReminderKind = 'VACCINE' | 'PRESCRIPTION' | 'CUSTOM' | 'APPOINTMENT';
 
 /**
  * What a schedule belongs to: a care record (`care_record_id` + `care_record_kind`) or, for
