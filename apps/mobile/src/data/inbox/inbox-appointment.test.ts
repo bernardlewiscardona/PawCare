@@ -92,6 +92,20 @@ describe('inbox: appointment reminders', () => {
     expect(opened.item?.readAt).not.toBeNull();
   });
 
+  it('opens to the visit when its notification is tapped after the start', async () => {
+    // The OS showed the reminder; the app first runs at the clinic, after the visit started.
+    const t = await setupInbox();
+    const { appointment, row } = await t.addAppointment();
+    const { id } = await row();
+    const opened = await t.inboxAt(plus(APPOINTMENT_STARTS, 5)).open(id);
+    expect(opened.source).toEqual({
+      available: true,
+      kind: 'APPOINTMENT',
+      petId: t.pet.id,
+      appointmentId: appointment.id,
+    });
+  });
+
   it('opens as unavailable once the visit is canceled', async () => {
     const t = await setupInbox();
     const { occ, appointment } = await t.firedAppointment();

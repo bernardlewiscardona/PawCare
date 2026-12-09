@@ -139,7 +139,10 @@ export async function checkSourceIn(
                  ELSE s.care_record_kind END AS kind
        FROM reminder_occurrences o
        JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
-      WHERE o.owner_id = ? AND o.id = ? AND o.state IN ('PENDING', 'AVAILABLE')
+      WHERE o.owner_id = ? AND o.id = ?
+        -- A visit reminder leads to its visit whatever became of the row: one the OS showed is
+        -- retired once the visit starts, and a tap after that still opens the Planned visit.
+        AND (o.state IN ('PENDING', 'AVAILABLE') OR s.care_record_kind = 'APPOINTMENT')
         AND (s.care_record_kind IN ('VACCINE', 'PRESCRIPTION', 'APPOINTMENT')
              OR s.custom_reminder_id IS NOT NULL)`,
     [ownerId, occurrenceId],
