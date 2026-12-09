@@ -173,12 +173,35 @@ describe('reminder runner', () => {
     const s = setup();
     createReminderRunner(s.deps).start();
     await flush();
-    s.emit('reminder_occurrences');
+    s.emit('medical_events');
     await flush();
     expect(runs(s.calls)).toBe(1);
     s.emit('vaccine_due_items');
     await flush();
     expect(runs(s.calls)).toBe(2);
+  });
+
+  it('runs after an inbox write', async () => {
+    const s = setup();
+    createReminderRunner(s.deps).start();
+    await flush();
+    s.emit('reminder_occurrences', 'change_log');
+    await flush();
+    expect(runs(s.calls)).toBe(2);
+  });
+
+  it('does not run again for its own reconcile write', async () => {
+    const s = setup();
+    createReminderRunner(s.deps).start();
+    await flush();
+    s.emit(
+      'reminder_schedules',
+      'reminder_occurrences',
+      'notification_handoffs',
+      'dose_occurrences',
+    );
+    await flush();
+    expect(runs(s.calls)).toBe(1);
   });
 
   it('three triggers during a run make exactly two runs', async () => {

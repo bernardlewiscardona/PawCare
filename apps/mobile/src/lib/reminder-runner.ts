@@ -133,7 +133,10 @@ export function createReminderRunner(deps: RunnerDeps): {
     stopped = false;
     lastExact = null;
     const offData = data.subscribe((tables) => {
-      if (WATCHED_TABLES.some((t) => tables.has(t))) void run();
+      // An inbox action writes `reminder_occurrences` without `reminder_schedules`; the reconcile
+      // pass always declares `reminder_schedules`, so its own writes don't start another run.
+      const inboxWrite = tables.has('reminder_occurrences') && !tables.has('reminder_schedules');
+      if (inboxWrite || WATCHED_TABLES.some((t) => tables.has(t))) void run();
     });
     const offApp = appState.subscribe((s) => {
       if (s === 'active') void run();

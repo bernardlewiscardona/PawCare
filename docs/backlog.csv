@@ -50,9 +50,11 @@ RM-02-RX-APP,Exact-alarm prompt and settings row on the phone,Task,RM,High,Propo
 RM-02-AP,Appointment reminders,Task,RM,High,Proposed,AP-01 RM-02,docs/spec/epics/RM.md
 RM-02-IN,Inventory alert reminders,Task,RM,High,Proposed,IN-04 RM-02,docs/spec/epics/RM.md
 RM-02-APP,Notification tap routing and delayed label,Task,RM,High,Proposed,RM-02 RM-04,docs/spec/epics/RM.md
-RM-03,Create and manage a custom reminder,User Story,RM,Medium,In Review,PF-02 RM-01 RM-02,docs/spec/epics/RM.md
+RM-03,Create and manage a custom reminder,User Story,RM,Medium,Done,PF-02 RM-01 RM-02,docs/spec/epics/RM.md
 RM-03-APP,Custom reminder form and list on the phone data layer,Task,RM,Medium,Proposed,RM-03 LOCAL-01,docs/spec/epics/RM.md
-RM-04,Review and act on reminder occurrences,User Story,RM,High,Proposed,RM-02 RM-03,docs/spec/epics/RM.md
+RM-04,Review and act on reminder occurrences,User Story,RM,High,In Review,RM-02 RM-03,docs/spec/epics/RM.md
+RM-04-AP,Appointment snooze limit and actions in the reminder inbox,Task,RM,High,Proposed,RM-04 RM-02-AP,docs/spec/epics/RM.md
+RM-04-APP,Reminder inbox screen and badge on the phone data layer,Task,RM,High,Proposed,RM-04 LOCAL-01,docs/spec/epics/RM.md
 IN-01,Register household pet supplies,User Story,IN,Medium,Proposed,FN-01 PF-02,docs/spec/epics/IN.md
 IN-02,Add stock and track expiry batches,User Story,IN,Medium,Proposed,IN-01,docs/spec/epics/IN.md
 IN-03,"Record use, disposal, and stock corrections",User Story,IN,Medium,Proposed,IN-02,docs/spec/epics/IN.md
