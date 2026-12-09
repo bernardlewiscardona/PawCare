@@ -1,5 +1,8 @@
 import {
+  appointmentInterval,
+  checkAppointmentDate,
   checkDurationMinutes,
+  checkTimeZone,
   isRuleError,
   normalizeAppointmentLocation,
   normalizeAppointmentNotes,
@@ -51,7 +54,7 @@ export interface AppointmentChanges {
 export function mergeAppointmentUpdate(
   current: Appointment,
   dto: UpdateAppointmentInput,
-  _now: Date,
+  now: Date,
 ): AppointmentChanges {
   const errors: FieldErrors = {};
   const next: Pick<Appointment, AppointmentField> = {
@@ -100,17 +103,60 @@ export function mergeAppointmentUpdate(
   optional('location', dto.location, normalizeAppointmentLocation);
   optional('notes', dto.notes, normalizeAppointmentNotes);
 
-  let duration = current.durationMinutes;
+  let duration: number | undefined = current.durationMinutes;
   if (dto.durationMinutes !== undefined) {
-    const checked = take('durationMinutes', checkDurationMinutes(dto.durationMinutes));
-    if (checked !== undefined) duration = checked;
+    duration = take('durationMinutes', checkDurationMinutes(dto.durationMinutes));
   }
-  next.endsAt = new Date(Date.parse(next.startsAt) + duration * MINUTE).toISOString();
+  const zone =
+    dto.timeZone === undefined ? current.timeZone : take('timeZone', checkTimeZone(dto.timeZone));
+
+  let startMoved = false;
+  if (zone !== undefined && duration !== undefined) {
+    const start = moveStart(current, dto, zone, duration, now);
+    if (isRuleError(start.result)) errors[start.field] = [start.result.error];
+    else if (start.result !== null) {
+      next.startsAt = start.result.startsAt;
+      next.timeZone = zone;
+      startMoved = true;
+    }
+    next.endsAt = new Date(Date.parse(next.startsAt) + duration * MINUTE).toISOString();
+  }
 
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return {
     next,
     fields: FIELD_ORDER.filter((field) => next[field] !== current[field]),
-    startMoved: false,
+    startMoved,
   };
+}
+
+/**
+ * The new start, or `null` when the start stays. The start moves when the local date, time or zone
+ * differs from the stored ones, or when `repeated` picks the other instant of a future visit's
+ * repeated time; a moved start must be in the future (a past date is reported on `startDate`, the
+ * rest on `startTime`). A past visit that doesn't move ignores `repeated`.
+ */
+function moveStart(
+  current: Appointment,
+  dto: UpdateAppointmentInput,
+  zone: string,
+  duration: number,
+  now: Date,
+): { field: 'startDate' | 'startTime'; result: { startsAt: string } | RuleError | null } {
+  const date = dto.startDate ?? current.localStartDate;
+  const time = dto.startTime ?? current.localStartTime;
+  const at = { date, time, repeated: dto.repeated };
+  const sameLocal =
+    date === current.localStartDate && time === current.localStartTime && zone === current.timeZone;
+  if (sameLocal) {
+    if (dto.repeated === undefined || Date.parse(current.startsAt) <= now.getTime()) {
+      return { field: 'startTime', result: null };
+    }
+    const resolved = appointmentInterval(at, duration, zone, now);
+    if (isRuleError(resolved)) return { field: 'startTime', result: resolved };
+    return { field: 'startTime', result: resolved.startsAt === current.startsAt ? null : resolved };
+  }
+  const checkedDate = checkAppointmentDate(date, zone, now);
+  if (isRuleError(checkedDate)) return { field: 'startDate', result: checkedDate };
+  return { field: 'startTime', result: appointmentInterval(at, duration, zone, now) };
 }
