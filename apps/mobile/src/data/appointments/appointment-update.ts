@@ -1,6 +1,7 @@
 import {
   appointmentInterval,
   checkAppointmentDate,
+  checkDate,
   checkDurationMinutes,
   checkTimeZone,
   isRuleError,
@@ -107,18 +108,27 @@ export function mergeAppointmentUpdate(
   if (dto.durationMinutes !== undefined) {
     duration = take('durationMinutes', checkDurationMinutes(dto.durationMinutes));
   }
+  // The stored zone is never re-checked: a zone name the OS has since renamed stays editable.
   const zone =
-    dto.timeZone === undefined ? current.timeZone : take('timeZone', checkTimeZone(dto.timeZone));
+    dto.timeZone === undefined || dto.timeZone === current.timeZone
+      ? current.timeZone
+      : take('timeZone', checkTimeZone(dto.timeZone));
 
   let startMoved = false;
-  if (zone !== undefined && duration !== undefined) {
-    const start = moveStart(current, dto, zone, duration, now);
+  if (zone === undefined) {
+    // Without a zone the start can't be placed, but a malformed date is still reported.
+    if (dto.startDate !== undefined) take('startDate', checkDate(dto.startDate));
+  } else {
+    // An invalid length is reported once; the start is still checked with the stored length.
+    const start = moveStart(current, dto, zone, duration ?? current.durationMinutes, now);
     if (isRuleError(start.result)) errors[start.field] = [start.result.error];
     else if (start.result !== null) {
       next.startsAt = start.result.startsAt;
       next.timeZone = zone;
       startMoved = true;
     }
+  }
+  if (duration !== undefined) {
     next.endsAt = new Date(Date.parse(next.startsAt) + duration * MINUTE).toISOString();
   }
 
