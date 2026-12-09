@@ -15,14 +15,23 @@ import {
   type FieldErrors,
 } from '@pawcare/core';
 import { recordChange } from '../change-log';
-import { insertCareRecord, readActivePet } from '../care-records/care-record';
+import { insertCareRecord, readActivePet, readOwnedPetId } from '../care-records/care-record';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
 import { confirmationRequired, notFound, validationFailed } from '../errors';
-import { UUID } from '../paging';
+import { UUID, badCursor } from '../paging';
 import type { SqlConnection } from '../sql';
-import type { Appointment, AppointmentOverlap, CreateAppointmentInput } from '../types';
+import type {
+  Appointment,
+  AppointmentListItem,
+  AppointmentListQuery,
+  AppointmentOverlap,
+  AppointmentPage,
+  AppointmentView,
+  CreateAppointmentInput,
+} from '../types';
 import { parseCreateAppointmentInput } from './appointment-input';
+import { parseAppointmentListQuery } from './appointment-list-input';
 
 const MINUTE = 60_000;
 
@@ -38,6 +47,18 @@ export interface AppointmentRepository {
   create(input: CreateAppointmentInput): Promise<Appointment>;
   /** Any status, archived pets included. Unknown or another owner's → `NOT_FOUND`. */
   get(id: string): Promise<Appointment>;
+  /**
+   * AP-02: one view of the diary, across all pets or one (`petId`, archived pets accepted).
+   * UPCOMING: Planned visits that start after now, soonest first. NEEDS_UPDATE: Planned visits
+   * whose start is now or earlier, newest first; time passing never completes a visit. HISTORY:
+   * Completed, Canceled and Missed, newest first, with `status` and inclusive `from`/`to` on the
+   * visit's local start date. Ties break by ID; one clock reading per call. A visit moves from
+   * Upcoming to Needs Update without any write, so reload the view when the screen regains focus.
+   * A malformed, unknown or another owner's `petId` is `NOT_FOUND`; a `cursor` that names no
+   * visit of this owner (and pet) is `VALIDATION_FAILED`. The cursor marks a place in time, so a
+   * visit that changed view between pages still continues the walk.
+   */
+  list(query: AppointmentListQuery): Promise<AppointmentPage>;
 }
 
 interface AppointmentFields {
@@ -103,6 +124,102 @@ function toAppointment(row: AppointmentRow): Appointment {
     version: row.version,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+/**
+ * Each view's rows and direction: ASC reads forward in time from the cursor, DESC backward. The
+ * Planned views compare the start with one bound clock reading (`?`); History doesn't.
+ */
+const VIEWS: Record<
+  AppointmentView,
+  { where: string; usesNow: boolean; direction: 'ASC' | 'DESC' }
+> = {
+  UPCOMING: {
+    where: "a.status = 'PLANNED' AND a.starts_at_utc > ?",
+    usesNow: true,
+    direction: 'ASC',
+  },
+  NEEDS_UPDATE: {
+    where: "a.status = 'PLANNED' AND a.starts_at_utc <= ?",
+    usesNow: true,
+    direction: 'DESC',
+  },
+  HISTORY: {
+    where: "a.status IN ('COMPLETED', 'CANCELED', 'MISSED')",
+    usesNow: false,
+    direction: 'DESC',
+  },
+};
+
+const SELECT_LIST = `
+  SELECT r.id, r.pet_id, a.title, a.provider_name, a.provider_contact, a.location, a.notes,
+         a.starts_at_utc, a.ends_at_utc, a.time_zone, a.status, a.cancel_reason,
+         a.outcome_recorded_at, r.provenance, r.version, r.created_at, r.updated_at,
+         p.name AS pet_name
+  FROM appointments a
+  JOIN care_records r ON r.owner_id = a.owner_id AND r.id = a.record_id
+  JOIN pets p ON p.owner_id = a.owner_id AND p.id = a.pet_id`;
+
+async function listAppointments(
+  c: SqlConnection,
+  ownerId: string,
+  query: AppointmentListQuery & { limit: number },
+  now: string,
+): Promise<AppointmentPage> {
+  let petId: string | null = null;
+  if (query.petId !== undefined) {
+    const owned = await readOwnedPetId(c, ownerId, query.petId);
+    if (owned === undefined) throw notFound();
+    petId = owned;
+  }
+
+  let after: { starts_at_utc: string; record_id: string } | undefined;
+  if (query.cursor !== undefined) {
+    after = await c.get<{ starts_at_utc: string; record_id: string }>(
+      `SELECT starts_at_utc, record_id FROM appointments
+       WHERE owner_id = ? AND record_id = ? AND (? IS NULL OR pet_id = ?)`,
+      [ownerId, query.cursor, petId, petId],
+    );
+    if (!after) throw badCursor();
+  }
+
+  const { where, usesNow, direction } = VIEWS[query.view];
+  const beyond = direction === 'ASC' ? '>' : '<';
+  const rows = await c.all<AppointmentRow & { pet_name: string }>(
+    `${SELECT_LIST}
+     WHERE a.owner_id = ? AND ${where}
+       AND (? IS NULL OR a.pet_id = ?)
+       AND (? IS NULL OR a.status = ?)
+       AND (? IS NULL OR r.occurrence_date >= ?)
+       AND (? IS NULL OR r.occurrence_date <= ?)
+       AND (? IS NULL OR (a.starts_at_utc, a.record_id) ${beyond} (?, ?))
+     ORDER BY a.starts_at_utc ${direction}, a.record_id ${direction}
+     LIMIT ?`,
+    [
+      ownerId,
+      ...(usesNow ? [now] : []),
+      petId,
+      petId,
+      query.status ?? null,
+      query.status ?? null,
+      query.from ?? null,
+      query.from ?? null,
+      query.to ?? null,
+      query.to ?? null,
+      after?.record_id ?? null,
+      after?.starts_at_utc ?? null,
+      after?.record_id ?? null,
+      query.limit + 1,
+    ],
+  );
+  const page = rows.slice(0, query.limit);
+  return {
+    data: page.map((row): AppointmentListItem => ({
+      ...toAppointment(row),
+      petName: row.pet_name,
+    })),
+    nextCursor: rows.length > query.limit ? page[page.length - 1].id : null,
   };
 }
 
@@ -283,6 +400,12 @@ export function createAppointmentRepository(
       const row = await db.read((c) => readAppointment(c, ownerId, id));
       if (!row) throw notFound();
       return toAppointment(row);
+    },
+
+    async list(rawQuery) {
+      const query = parseAppointmentListQuery(rawQuery);
+      const now = deps.now().toISOString();
+      return db.read((c) => listAppointments(c, ownerId, query, now));
     },
   };
 }
