@@ -87,3 +87,17 @@ export type {
   Recurrence,
   RepeatedChoice,
 } from './custom-reminder-rules.js';
+export {
+  APPOINTMENT_MAX_MINUTES,
+  APPOINTMENT_SAVED_MESSAGE,
+  appointmentInterval,
+  checkDurationMinutes,
+  intervalsOverlap,
+  localParts,
+  normalizeAppointmentLocation,
+  normalizeAppointmentNotes,
+  normalizeAppointmentProvider,
+  normalizeAppointmentTitle,
+  normalizeProviderContact,
+  overlapWarning,
+} from './appointment-rules.js';
