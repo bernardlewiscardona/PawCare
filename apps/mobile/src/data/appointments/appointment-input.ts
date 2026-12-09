@@ -1,7 +1,8 @@
 import type { FieldErrors } from '@pawcare/core';
 import { validationFailed } from '../errors';
+import { checkIdAndVersion } from '../medical/medical-input';
 import { INVALID, REQUIRED, asRecord, rejectUnknown } from '../shape';
-import type { CreateAppointmentInput } from '../types';
+import type { CreateAppointmentInput, UpdateAppointmentInput } from '../types';
 
 const ALLOWED = [
   'petId',
@@ -18,18 +19,10 @@ const ALLOWED = [
   'confirmOverlap',
 ] as const;
 
-/** Checks the shape of a create (types, allowed keys); the field rules run afterwards. */
-export function parseCreateAppointmentInput(input: unknown): CreateAppointmentInput {
-  const record = asRecord(input);
-  const errors: FieldErrors = {};
-  rejectUnknown(record, ALLOWED, errors);
+const TEXT_FIELDS = ['title', 'providerName', 'startDate', 'startTime', 'timeZone'] as const;
 
-  for (const field of ['petId', 'title', 'providerName', 'startDate', 'startTime', 'timeZone']) {
-    if (record[field] === undefined) errors[field] = [REQUIRED];
-    else if (typeof record[field] !== 'string') errors[field] = [INVALID];
-  }
-  if (record.durationMinutes === undefined) errors.durationMinutes = [REQUIRED];
-  else if (typeof record.durationMinutes !== 'number') errors.durationMinutes = [INVALID];
+/** The checks a create and an update share, for the keys that are present. */
+function checkOptionalShapes(record: Record<string, unknown>, errors: FieldErrors): void {
   for (const field of ['providerContact', 'location', 'notes']) {
     const value = record[field];
     if (value !== undefined && value !== null && typeof value !== 'string')
@@ -46,6 +39,42 @@ export function parseCreateAppointmentInput(input: unknown): CreateAppointmentIn
   if (record.confirmOverlap !== undefined && typeof record.confirmOverlap !== 'boolean') {
     errors.confirmOverlap = [INVALID];
   }
+}
+
+/** Checks the shape of a create (types, allowed keys); the field rules run afterwards. */
+export function parseCreateAppointmentInput(input: unknown): CreateAppointmentInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ALLOWED, errors);
+
+  for (const field of ['petId', ...TEXT_FIELDS]) {
+    if (record[field] === undefined) errors[field] = [REQUIRED];
+    else if (typeof record[field] !== 'string') errors[field] = [INVALID];
+  }
+  if (record.durationMinutes === undefined) errors.durationMinutes = [REQUIRED];
+  else if (typeof record.durationMinutes !== 'number') errors.durationMinutes = [INVALID];
+  checkOptionalShapes(record, errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as CreateAppointmentInput;
+}
+
+/**
+ * Checks the shape of an update (AP-03): `id`, `version`, and any create field but `petId` (the
+ * pet can't change). `title` and `providerName` can't be null; the field rules run afterwards.
+ */
+export function parseUpdateAppointmentInput(input: unknown): UpdateAppointmentInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['id', 'version', ...ALLOWED.filter((k) => k !== 'petId')], errors);
+  checkIdAndVersion(record, errors);
+
+  for (const field of TEXT_FIELDS) {
+    if (record[field] !== undefined && typeof record[field] !== 'string') errors[field] = [INVALID];
+  }
+  if (record.durationMinutes !== undefined && typeof record.durationMinutes !== 'number') {
+    errors.durationMinutes = [INVALID];
+  }
+  checkOptionalShapes(record, errors);
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as UpdateAppointmentInput;
 }

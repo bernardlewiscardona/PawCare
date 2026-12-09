@@ -90,6 +90,7 @@ export type {
 export {
   APPOINTMENT_MAX_MINUTES,
   APPOINTMENT_SAVED_MESSAGE,
+  APPOINTMENT_UPDATED_MESSAGE,
   appointmentInterval,
   checkAppointmentDate,
   checkDurationMinutes,

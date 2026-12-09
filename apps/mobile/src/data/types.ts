@@ -634,6 +634,32 @@ export interface CreateAppointmentInput {
   confirmOverlap?: boolean;
 }
 
+/**
+ * AP-03: an edit of a Planned visit. Send only what changed (resending unchanged values is fine).
+ * Only a new start date, time or zone must be in the future; the pet can't change.
+ */
+export interface UpdateAppointmentInput {
+  id: string;
+  /** The version you last read; a stale one is `CONFLICT`. */
+  version: number;
+  title?: string;
+  providerName?: string;
+  /** `null` or blank clears it. */
+  providerContact?: string | null;
+  location?: string | null;
+  notes?: string | null;
+  /** `YYYY-MM-DD` / `HH:MM` in `timeZone` (the stored zone when omitted). */
+  startDate?: string;
+  startTime?: string;
+  timeZone?: string;
+  /** Whole minutes, 1–480. */
+  durationMinutes?: number;
+  /** Needed when the new start time happens twice on its date (clocks go back). */
+  repeated?: 'EARLIER' | 'LATER';
+  /** Resend with `true` after the overlap warning to save anyway. */
+  confirmOverlap?: boolean;
+}
+
 /** AP-02: Upcoming (Planned, not started), Needs Update (Planned, started) or History (finished). */
 export type AppointmentView = 'UPCOMING' | 'NEEDS_UPDATE' | 'HISTORY';
 export type AppointmentHistoryStatus = 'COMPLETED' | 'CANCELED' | 'MISSED';

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   APPOINTMENT_SAVED_MESSAGE,
+  APPOINTMENT_UPDATED_MESSAGE,
   appointmentInterval,
   checkAppointmentDate,
   checkDurationMinutes,
@@ -24,6 +25,12 @@ describe('appointment rules', () => {
   it('exports the saved copy verbatim', () => {
     expect(APPOINTMENT_SAVED_MESSAGE).toBe(
       'Saved to your diary. Arrange or confirm this visit directly with your clinic',
+    );
+  });
+
+  it('exports the edit copy verbatim', () => {
+    expect(APPOINTMENT_UPDATED_MESSAGE).toBe(
+      'This updates your diary only. Contact your clinic to arrange the change.',
     );
   });
 

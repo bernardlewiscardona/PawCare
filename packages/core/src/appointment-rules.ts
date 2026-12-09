@@ -10,6 +10,10 @@ import { localClockTime } from './zone-time.js';
 export const APPOINTMENT_SAVED_MESSAGE =
   'Saved to your diary. Arrange or confirm this visit directly with your clinic';
 
+/** Shown on the edit form and after an edit, verbatim (AP-03). The clinic isn't told. */
+export const APPOINTMENT_UPDATED_MESSAGE =
+  'This updates your diary only. Contact your clinic to arrange the change.';
+
 /** The longest visit, in minutes. */
 export const APPOINTMENT_MAX_MINUTES = 480;
 
