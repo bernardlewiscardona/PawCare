@@ -1,6 +1,6 @@
 # AP-03 — Edit or reschedule a diary appointment
 
-Date: 10 Dec 2026 · Status: draft · Ticket: AP-03 · Branch: `AP-03-edit-appointment` ·
+Date: 10 Dec 2026 · Status: approved 10 Dec 2026 · Ticket: AP-03 · Branch: `AP-03-edit-appointment` ·
 Spec: `docs/spec/epics/AP.md` (AP-03; AP-01 field rules and overlap warning),
 `docs/superpowers/specs/2026-12-09-rm-02-ap-appointment-reminders-design.md` (reminders follow the
 visit)
