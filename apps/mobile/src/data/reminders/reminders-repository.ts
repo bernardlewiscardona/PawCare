@@ -5,6 +5,7 @@ import type { ReconcileResult, SourceCheck } from '../types';
 import { rootKey } from './keys';
 import { reconcile } from './reconcile';
 import type { SourceAdapter } from './source';
+import { appointmentSource } from './appointment-source';
 import { customSource } from './custom-source';
 import { prescriptionSource } from './prescription-source';
 import { vaccineSource } from './vaccine-source';
@@ -14,6 +15,7 @@ export const DEFAULT_ADAPTERS: readonly SourceAdapter[] = [
   vaccineSource,
   prescriptionSource,
   customSource,
+  appointmentSource,
 ];
 
 export interface RemindersRepository {
