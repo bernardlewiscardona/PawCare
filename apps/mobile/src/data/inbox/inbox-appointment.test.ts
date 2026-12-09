@@ -49,6 +49,39 @@ describe('inbox: appointment reminders', () => {
     expect(await t.inboxAt(at).snooze(occ.id)).toMatchObject({ triggerAt: plus(at, 15) });
   });
 
+  it('delivers a snoozed visit reminder before the start', async () => {
+    const t = await setupInbox();
+    const { occ } = await t.firedAppointment();
+    const followUp = await t.inboxAt(AFTER).snooze(occ.id);
+    await t.pass(plus(followUp.triggerAt, 1));
+    expect(await t.occurrence(followUp.id)).toMatchObject({ state: 'AVAILABLE' });
+  });
+
+  it('drops a pending snooze when the visit is canceled', async () => {
+    const t = await setupInbox();
+    const { occ, appointment } = await t.firedAppointment();
+    const followUp = await t.inboxAt(AFTER).snooze(occ.id);
+    await t.sql("UPDATE appointments SET status = 'CANCELED' WHERE record_id = ?", [
+      appointment.id,
+    ]);
+    await t.pass(plus(AFTER, 1));
+    expect(await t.occurrence(followUp.id)).toMatchObject({ state: 'CANCELED' });
+  });
+
+  it('drops a pending snooze when the visit moves', async () => {
+    const t = await setupInbox();
+    const { occ, appointment } = await t.firedAppointment();
+    const followUp = await t.inboxAt(AFTER).snooze(occ.id);
+    const newStart = plus(APPOINTMENT_STARTS, 24 * 60);
+    await t.sql('UPDATE appointments SET starts_at_utc = ?, ends_at_utc = ? WHERE record_id = ?', [
+      newStart,
+      plus(newStart, 30),
+      appointment.id,
+    ]);
+    await t.pass(plus(AFTER, 1));
+    expect(await t.occurrence(followUp.id)).toMatchObject({ state: 'CANCELED' });
+  });
+
   it.each([
     ['exactly at the start', -15],
     ['after the start', -10],
