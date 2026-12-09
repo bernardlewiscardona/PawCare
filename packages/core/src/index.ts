@@ -91,6 +91,7 @@ export {
   APPOINTMENT_MAX_MINUTES,
   APPOINTMENT_SAVED_MESSAGE,
   appointmentInterval,
+  checkAppointmentDate,
   checkDurationMinutes,
   intervalsOverlap,
   localParts,

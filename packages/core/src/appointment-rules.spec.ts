@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   APPOINTMENT_SAVED_MESSAGE,
   appointmentInterval,
+  checkAppointmentDate,
   checkDurationMinutes,
   intervalsOverlap,
   localParts,
@@ -99,6 +100,18 @@ describe('appointment rules', () => {
     expect(appointmentInterval({ date: '2026-12-09', time: '07:00' }, 30, 'UTC', NOW)).toEqual({
       error: 'Choose a time in the future.',
     });
+  });
+
+  it('start date: today or later in the entered zone', () => {
+    // 12:00Z on 9 Dec is still 07:00 on 9 Dec in New York, and already 02:00 on 10 Dec in Kiritimati.
+    expect(checkAppointmentDate('2026-12-09', NY, NOW)).toBe('2026-12-09');
+    expect(checkAppointmentDate('2026-12-08', NY, NOW)).toEqual({
+      error: 'Choose today or a later date.',
+    });
+    expect(checkAppointmentDate('2026-12-09', 'Pacific/Kiritimati', NOW)).toEqual({
+      error: 'Choose today or a later date.',
+    });
+    expect(checkAppointmentDate('2027-02-30', NY, NOW)).toEqual({ error: expect.any(String) });
   });
 
   it('local parts: date and time in the zone', () => {

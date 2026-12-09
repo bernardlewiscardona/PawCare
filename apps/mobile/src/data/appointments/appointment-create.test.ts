@@ -207,6 +207,18 @@ describe('appointments: create', () => {
     expect(later.startsAt).toBe('2027-11-07T06:30:00.000Z');
   });
 
+  it('puts a past date on startDate, and an earlier time today on startTime', async () => {
+    const { appointments, valid } = await setup();
+    const yesterday = await rejection(
+      appointments.create({ ...valid, startDate: '2026-12-08', startTime: '10:00' }),
+    );
+    expect(fieldsOf(yesterday)).toEqual({ startDate: ['Choose today or a later date.'] });
+    const earlierToday = await rejection(
+      appointments.create({ ...valid, startDate: '2026-12-09', startTime: '06:00' }),
+    );
+    expect(fieldsOf(earlierToday)).toEqual({ startTime: ['Choose a time in the future.'] });
+  });
+
   it('refuses a date that does not exist on startDate', async () => {
     const { appointments, valid } = await setup();
     const e = await rejection(appointments.create({ ...valid, startDate: '2027-02-30' }));

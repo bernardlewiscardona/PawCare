@@ -90,12 +90,14 @@ interface CreateAppointmentInput {
 
 Errors, in this order:
 
-1. Shape and field rules → `VALIDATION_FAILED` with field errors. Blank optional text becomes NULL.
-   The zone uses `checkTimeZone` from `@pawcare/core`.
-2. Unknown, malformed, archived or another owner's pet → `NOT_FOUND` (leaks nothing).
-3. Start time, reusing the rule behind `checkReminderStart`: a time skipped by a clock change is
-   refused; a time that happens twice needs `repeated` (earlier or later instant); the resolved
-   instant must be after now. Errors are on `startTime` (or `startDate` for a past date).
+1. Shape (types, allowed keys) → `VALIDATION_FAILED`.
+2. Unknown, malformed, archived or another owner's pet → `NOT_FOUND` (leaks nothing). This runs
+   before the field rules, as in every other repository.
+3. Field rules, all listed together → `VALIDATION_FAILED`. Blank optional text becomes NULL. The
+   zone uses `checkTimeZone` from `@pawcare/core`. Start time, reusing the rule behind
+   `checkReminderStart`: a time skipped by a clock change is refused; a time that happens twice
+   needs `repeated` (earlier or later instant); the resolved instant must be after now. Errors are
+   on `startTime`, or on `startDate` for a date before today in the entered zone.
 4. Overlap, once everything else is valid: another `PLANNED` appointment for the same pet whose
    interval meets `start < other.end AND other.start < end`. Visits that only touch (one ends as
    the other starts) don't overlap; other pets and non-Planned visits are ignored. Without
