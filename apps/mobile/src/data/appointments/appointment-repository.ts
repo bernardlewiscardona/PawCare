@@ -18,7 +18,7 @@ import { recordChange } from '../change-log';
 import { insertCareRecord, readActivePet, readOwnedPetId } from '../care-records/care-record';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
-import { confirmationRequired, notFound, validationFailed } from '../errors';
+import { confirmationRequired, conflict, notFound, validationFailed } from '../errors';
 import { UUID, badCursor } from '../paging';
 import type { SqlConnection } from '../sql';
 import type {
@@ -29,11 +29,16 @@ import type {
   AppointmentPage,
   AppointmentView,
   CreateAppointmentInput,
+  UpdateAppointmentInput,
 } from '../types';
-import { parseCreateAppointmentInput } from './appointment-input';
+import { parseCreateAppointmentInput, parseUpdateAppointmentInput } from './appointment-input';
 import { parseAppointmentListQuery } from './appointment-list-input';
+import { mergeAppointmentUpdate } from './appointment-update';
 
 const MINUTE = 60_000;
+const CONFLICT_MESSAGE =
+  'This visit was changed elsewhere. Review the latest version and try again.';
+const NOT_PLANNED_MESSAGE = "This visit is no longer planned, so it can't be changed.";
 
 export interface AppointmentRepository {
   /**
@@ -59,6 +64,17 @@ export interface AppointmentRepository {
    * visit that changed view between pages still continues the walk.
    */
   list(query: AppointmentListQuery): Promise<AppointmentPage>;
+  /**
+   * AP-03: edits a Planned visit (Needs Update included) and keeps its ID. Send `id`, `version`
+   * and the fields to change. Only a new start date, time or zone must be in the future; other
+   * edits, duration included, keep the stored start even when it has passed. Errors in order:
+   * shape (`VALIDATION_FAILED`), an unknown, another owner's or an archived pet's visit
+   * (`NOT_FOUND`), a visit no longer Planned (`CONFLICT`), a stale `version` (`CONFLICT`; both
+   * carry `details.current`), every field error together (`VALIDATION_FAILED`), then, when the
+   * start or end moved, an overlapping Planned visit (`CONFIRMATION_REQUIRED`, as in `create`).
+   * An edit that changes nothing writes nothing. Reminders follow the visit with no call.
+   */
+  update(input: UpdateAppointmentInput): Promise<Appointment>;
 }
 
 interface AppointmentFields {
@@ -228,6 +244,17 @@ async function readAppointment(c: SqlConnection, ownerId: string, id: string) {
   return c.get<AppointmentRow>(SELECT_APPOINTMENT, [ownerId, id]);
 }
 
+/** A visit whose pet isn't archived, in any status; `undefined` hides the rest. */
+async function readActiveAppointment(c: SqlConnection, ownerId: string, id: string) {
+  if (!UUID.test(id)) return undefined;
+  return c.get<AppointmentRow>(
+    `${SELECT_APPOINTMENT}
+       AND EXISTS (SELECT 1 FROM pets p
+                   WHERE p.owner_id = r.owner_id AND p.id = r.pet_id AND p.archived_at IS NULL)`,
+    [ownerId, id],
+  );
+}
+
 /** Every field rule; all failures are listed together. */
 function normalizeAppointment(dto: CreateAppointmentInput, now: Date): AppointmentFields {
   const errors: FieldErrors = {};
@@ -286,14 +313,16 @@ function normalizeAppointment(dto: CreateAppointmentInput, now: Date): Appointme
 /**
  * Refuses, unless confirmed, a visit that overlaps another Planned visit for the same pet.
  * Intervals are half-open, so back-to-back visits don't overlap. A visit already in progress
- * counts. Nothing about clinic availability is implied.
+ * counts. `exceptId` is the visit being edited, which never overlaps itself. Nothing about clinic
+ * availability is implied.
  */
 async function checkOverlap(
   c: SqlConnection,
   ownerId: string,
   petId: string,
-  fields: AppointmentFields,
+  interval: { startsAt: string; endsAt: string },
   confirmed: boolean,
+  exceptId: string | null,
 ): Promise<void> {
   if (confirmed) return;
   const rows = await c.all<{
@@ -306,8 +335,9 @@ async function checkOverlap(
     `SELECT record_id, title, starts_at_utc, ends_at_utc, time_zone FROM appointments
      WHERE owner_id = ? AND pet_id = ? AND status = 'PLANNED'
        AND starts_at_utc < ? AND ends_at_utc > ?
+       AND (? IS NULL OR record_id <> ?)
      ORDER BY starts_at_utc, record_id`,
-    [ownerId, petId, fields.endsAt, fields.startsAt],
+    [ownerId, petId, interval.endsAt, interval.startsAt, exceptId, exceptId],
   );
   if (rows.length === 0) return;
   const overlaps: AppointmentOverlap[] = rows.map((row) => {
@@ -355,7 +385,7 @@ export function createAppointmentRepository(
         const pet = await readActivePet(c, ownerId, dto.petId);
         if (!pet) throw notFound();
         const fields = normalizeAppointment(dto, deps.now());
-        await checkOverlap(c, ownerId, pet.id, fields, dto.confirmOverlap === true);
+        await checkOverlap(c, ownerId, pet.id, fields, dto.confirmOverlap === true, null);
 
         const id = deps.newId();
         const at = deps.now().toISOString();
@@ -406,6 +436,68 @@ export function createAppointmentRepository(
       const query = parseAppointmentListQuery(rawQuery);
       const now = deps.now().toISOString();
       return db.read((c) => listAppointments(c, ownerId, query, now));
+    },
+
+    async update(rawInput) {
+      const dto = parseUpdateAppointmentInput(rawInput);
+      return db.write(['care_records', 'appointments', 'change_log'], async (c) => {
+        // Re-read inside the write: a cancel or outcome may have landed during the edit.
+        const row = await readActiveAppointment(c, ownerId, dto.id);
+        if (!row) throw notFound();
+        const current = toAppointment(row);
+        if (current.status !== 'PLANNED') throw conflict(NOT_PLANNED_MESSAGE, current);
+        if (current.version !== dto.version) throw conflict(CONFLICT_MESSAGE, current);
+
+        const { next, fields, startMoved } = mergeAppointmentUpdate(current, dto, deps.now());
+        if (fields.length === 0) return current;
+        if (fields.includes('startsAt') || fields.includes('endsAt')) {
+          await checkOverlap(
+            c,
+            ownerId,
+            current.petId,
+            next,
+            dto.confirmOverlap === true,
+            current.id,
+          );
+        }
+
+        const at = deps.now().toISOString();
+        const { changes } = await c.run(
+          `UPDATE care_records SET occurrence_date = ?, version = version + 1, updated_at = ?
+           WHERE owner_id = ? AND id = ? AND version = ?`,
+          [localParts(next.startsAt, next.timeZone).date, at, ownerId, current.id, dto.version],
+        );
+        if (changes === 0) throw conflict(CONFLICT_MESSAGE, current);
+        await c.run(
+          `UPDATE appointments
+              SET title = ?, provider_name = ?, provider_contact = ?, location = ?, notes = ?,
+                  starts_at_utc = ?, ends_at_utc = ?, time_zone = ?,
+                  schedule_version = schedule_version + ?
+            WHERE owner_id = ? AND record_id = ?`,
+          [
+            next.title,
+            next.providerName,
+            next.providerContact,
+            next.location,
+            next.notes,
+            next.startsAt,
+            next.endsAt,
+            next.timeZone,
+            startMoved ? 1 : 0,
+            ownerId,
+            current.id,
+          ],
+        );
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'care_record',
+          entityId: current.id,
+          entityVersion: current.version + 1,
+          action: 'appointment.updated',
+          fields,
+        });
+        return toAppointment((await readAppointment(c, ownerId, current.id))!);
+      });
     },
   };
 }
