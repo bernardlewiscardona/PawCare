@@ -1,4 +1,5 @@
 import { PAGE_LIMIT, localDate } from '@pawcare/core';
+import { readAppointments } from '../appointments/appointment-repository';
 import { ownerToday, readOwnedPetId } from '../care-records/care-record';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
@@ -12,10 +13,11 @@ import { parseTimelineQuery } from './timeline-input';
 
 export interface TimelineRepository {
   /**
-   * MR-03: a pet's health history (medical events, vaccines given, started prescriptions), newest
-   * date first, ID as tiebreak, each record once with the record itself. Derived on each call,
-   * never stored. A prescription is listed from its start date in its own zone; voided records
-   * only with `includeVoided`. The pet may be archived; a malformed, unknown or another owner's
+   * MR-03: a pet's health history (medical events, vaccines given, started prescriptions and,
+   * from MR-03-AP, Completed visits), newest date first, ID as tiebreak, each record once with the
+   * record itself. Derived on each call, never stored. A prescription is listed from its start
+   * date in its own zone; a visit only once Completed (never Planned, Missed or Canceled); voided
+   * records only with `includeVoided`. The pet may be archived; a malformed, unknown or another owner's
    * `petId` is `NOT_FOUND`. A `cursor` that names no record of this pet is `VALIDATION_FAILED`.
    */
   list(query: TimelineQuery): Promise<TimelinePage>;
@@ -45,7 +47,7 @@ export function createTimelineRepository(
           after = await c.get<{ occurrence_date: string; id: string }>(
             `SELECT occurrence_date, id FROM care_records
              WHERE owner_id = ? AND pet_id = ? AND id = ?
-               AND kind IN ('MEDICAL', 'VACCINE', 'PRESCRIPTION')`,
+               AND kind IN ('MEDICAL', 'VACCINE', 'PRESCRIPTION', 'APPOINTMENT')`,
             [ownerId, petId, query.cursor],
           );
           if (!after) throw badCursor();
@@ -66,8 +68,10 @@ export function createTimelineRepository(
           `SELECT r.id, r.kind, r.occurrence_date
            FROM care_records r
            LEFT JOIN prescriptions p ON p.owner_id = r.owner_id AND p.record_id = r.id
+           LEFT JOIN appointments a ON a.owner_id = r.owner_id AND a.record_id = r.id
            WHERE r.owner_id = ? AND r.pet_id = ?
-             AND r.kind IN ('MEDICAL', 'VACCINE', 'PRESCRIPTION')
+             AND r.kind IN ('MEDICAL', 'VACCINE', 'PRESCRIPTION', 'APPOINTMENT')
+             AND (r.kind <> 'APPOINTMENT' OR a.status = 'COMPLETED')
              AND (? IS NULL OR r.kind = ?)
              AND (? = 1 OR r.status = 'ACTIVE')
              AND (? IS NULL OR r.occurrence_date >= ?)
@@ -106,6 +110,7 @@ export function createTimelineRepository(
           vaccineIds.length > 0 ? await ownerToday(c, ownerId, deps) : '',
         );
         const prescriptions = await readPrescriptions(c, ownerId, idsOf('PRESCRIPTION'), now);
+        const appointments = await readAppointments(c, ownerId, idsOf('APPOINTMENT'));
 
         // Read in the same transaction as the page, so every ID has its record.
         const data = page.map((row): TimelineEntry => {
@@ -122,6 +127,10 @@ export function createTimelineRepository(
             case 'PRESCRIPTION': {
               const record = prescriptions.get(row.id)!;
               return { kind: 'PRESCRIPTION', ...entry, title: record.medicationName, record };
+            }
+            case 'APPOINTMENT': {
+              const record = appointments.get(row.id)!;
+              return { kind: 'APPOINTMENT', ...entry, title: record.title, record };
             }
           }
         });

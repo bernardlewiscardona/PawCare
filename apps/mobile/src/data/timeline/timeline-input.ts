@@ -4,10 +4,10 @@ import { parsePageQuery } from '../paging';
 import { INVALID, REQUIRED, asRecord, rejectUnknown } from '../shape';
 import type { TimelineKind, TimelineQuery } from '../types';
 
-export const KIND_MESSAGE = 'Choose Medical, Vaccine or Prescription.';
+export const KIND_MESSAGE = 'Choose Medical, Vaccine, Prescription or Visit.';
 export const RANGE_MESSAGE = "The end date can't be before the start date.";
 
-const KINDS: readonly TimelineKind[] = ['MEDICAL', 'VACCINE', 'PRESCRIPTION'];
+const KINDS: readonly TimelineKind[] = ['MEDICAL', 'VACCINE', 'PRESCRIPTION', 'APPOINTMENT'];
 const KEYS = ['petId', 'kind', 'from', 'to', 'includeVoided', 'limit', 'cursor'] as const;
 
 /** The error for a value that isn't a real `YYYY-MM-DD` date, or `undefined`. */
