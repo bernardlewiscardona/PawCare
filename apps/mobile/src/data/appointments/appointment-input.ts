@@ -101,7 +101,7 @@ export function parseCancelAppointmentInput(input: unknown): CancelAppointmentIn
 const OUTCOMES: readonly unknown[] = ['COMPLETED', 'MISSED'];
 
 /** Checks the shape of an outcome (AP-05): `id`, `version` and `outcome` (Completed or Missed). */
-export function parseRecordOutcomeInput(input: unknown): RecordAppointmentOutcomeInput {
+export function parseRecordAppointmentOutcomeInput(input: unknown): RecordAppointmentOutcomeInput {
   const record = asRecord(input);
   const errors: FieldErrors = {};
   rejectUnknown(record, ['id', 'version', 'outcome'], errors);

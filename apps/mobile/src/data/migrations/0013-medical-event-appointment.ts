@@ -9,6 +9,10 @@ import type { Migration } from './index';
 // The foreign key keeps a link inside the same owner and pet (erd-review item 12). The triggers
 // back the repository: a link must name a Completed visit, and it never changes once set.
 // Completed visits are read-only, so a linked visit stays Completed.
+//
+// medical_events is now the first table that references appointments: a later migration that
+// rebuilds appointments must keep linked rows valid, and account deletion (FN-02) must delete
+// medical events before appointments.
 export const migration0013: Migration = {
   version: 13,
   name: 'medical-event-appointment',
@@ -36,7 +40,8 @@ INSERT INTO medical_events_v2
   FROM medical_events;
 DROP TABLE medical_events;
 ALTER TABLE medical_events_v2 RENAME TO medical_events;
-CREATE INDEX medical_events_owner_appointment ON medical_events (owner_id, appointment_id);
+CREATE INDEX medical_events_owner_appointment
+  ON medical_events (owner_id, pet_id, appointment_id);
 CREATE TRIGGER medical_events_link_completed BEFORE INSERT ON medical_events
 WHEN NEW.appointment_id IS NOT NULL
   AND (SELECT status FROM appointments

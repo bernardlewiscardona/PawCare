@@ -115,6 +115,13 @@ describe('medical events linked to a completed visit', () => {
     expect(await counts()).toEqual({ medical: 0, logs: 0 });
   });
 
+  it('reports a bad link before the field rules', async () => {
+    const { medical, visit, notes } = await setup();
+    const planned = await visit('PLANNED');
+    const e = await rejection(medical.create({ ...notes(planned), title: '   ' }));
+    expect(fieldsOf(e)).toEqual({ appointmentId: [BAD_LINK] });
+  });
+
   it('refuses an appointmentId that is not a string', async () => {
     const { medical, notes } = await setup();
     for (const appointmentId of [42, null]) {

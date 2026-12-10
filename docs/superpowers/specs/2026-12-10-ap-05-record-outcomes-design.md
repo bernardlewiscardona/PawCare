@@ -106,7 +106,8 @@ Write (one `db.write` over `care_records`, `appointments`, `change_log`):
    The existing CHECK (migration 0012) requires both for Completed and Missed.
    `schedule_version` is unchanged.
 3. `change_log`: action `appointment.completed` or `appointment.missed`, the new entity version,
-   fields `['status']`.
+   fields `['status', 'outcomeRecordedAt']` (changed after the final review, so the stored columns
+   the write sets are named, as `cancel` names `cancelReason`).
 4. Return the visit as read back: the new `status`, `outcomeRecordedAt`, the new `version`.
 
 `Appointment.outcomeRecordedAt` already exists (`null` until now). The actor is stored, not added
@@ -144,7 +145,7 @@ with the same columns and checks plus:
 - `appointment_id TEXT` (nullable), with
   `FOREIGN KEY (owner_id, pet_id, appointment_id) REFERENCES appointments (owner_id, pet_id, record_id)`
   (the target is already `UNIQUE` since 0012), so a link can't cross owners or pets.
-- An index on `(owner_id, appointment_id)`.
+- An index on `(owner_id, pet_id, appointment_id)`, the foreign key's columns, as PostgreSQL has.
 - A `BEFORE INSERT` trigger that aborts when `appointment_id` is set and that visit isn't
   `COMPLETED`, and a `BEFORE UPDATE OF appointment_id` trigger that aborts when it changes: the
   database backs the repository's rules (erd-review item 12). Completed visits are read-only, so a

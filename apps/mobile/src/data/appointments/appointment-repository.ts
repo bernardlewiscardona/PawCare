@@ -37,8 +37,8 @@ import type {
 } from '../types';
 import {
   parseCancelAppointmentInput,
-  parseRecordOutcomeInput,
   parseCreateAppointmentInput,
+  parseRecordAppointmentOutcomeInput,
   parseUpdateAppointmentInput,
 } from './appointment-input';
 import { parseAppointmentListQuery } from './appointment-list-input';
@@ -628,7 +628,7 @@ export function createAppointmentRepository(
     },
 
     async recordOutcome(rawInput) {
-      const dto = parseRecordOutcomeInput(rawInput);
+      const dto = parseRecordAppointmentOutcomeInput(rawInput);
       const now = deps.now();
       const first = await db.read((c) => prepareOutcome(c, dto, now));
       if ('done' in first) return first.done;
@@ -657,7 +657,7 @@ export function createAppointmentRepository(
           entityId: current.id,
           entityVersion: current.version + 1,
           action: dto.outcome === 'COMPLETED' ? 'appointment.completed' : 'appointment.missed',
-          fields: ['status'],
+          fields: ['status', 'outcomeRecordedAt'],
         });
         return toAppointment((await readAppointment(c, ownerId, current.id))!);
       });
