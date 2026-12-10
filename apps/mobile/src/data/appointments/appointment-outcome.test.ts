@@ -94,7 +94,9 @@ describe('appointments: recordOutcome', () => {
       canceledAt: null,
     });
     expect(await actorOf(id)).toEqual({ outcome_actor_id: ownerId });
-    expect(await outcomeLogs(id)).toEqual([{ action, entity_version: 2, fields: '["status"]' }]);
+    expect(await outcomeLogs(id)).toEqual([
+      { action, entity_version: 2, fields: '["status","outcomeRecordedAt"]' },
+    ]);
     expect((await appointments.list({ view: 'NEEDS_UPDATE' })).data).toEqual([]);
     const history = await appointments.list({ view: 'HISTORY', status: outcome });
     expect(history.data).toMatchObject([{ id, status: outcome }]);
@@ -194,6 +196,16 @@ describe('appointments: recordOutcome', () => {
       later.recordOutcome({ id: justAfter, version: 1, outcome: 'MISSED' }),
     );
     expect(fieldsOf(e)).toEqual({ outcome: [NOT_STARTED] });
+    // Behind UTC, the local date is the day before; it is still judged as an instant.
+    const behind = await seedAppointment(db, ownerId, {
+      petId: pet.id,
+      startsAt: '2026-12-10T05:00:00.000Z',
+      timeZone: 'America/Los_Angeles',
+    });
+    const early = await rejection(
+      later.recordOutcome({ id: behind, version: 1, outcome: 'MISSED' }),
+    );
+    expect(fieldsOf(early)).toEqual({ outcome: [NOT_STARTED] });
   });
 
   it('refuses when a cancel lands between its read and its write', async () => {

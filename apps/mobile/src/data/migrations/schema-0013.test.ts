@@ -120,6 +120,13 @@ describe('medical_events.appointment_id (0013)', () => {
     await expect(addEvent({ event_type: 'SURGERY' })).rejects.toThrow(/CHECK/);
   });
 
+  it('indexes links by the foreign key columns', async () => {
+    const columns = await conn.all<{ name: string }>(
+      "SELECT name FROM pragma_index_info('medical_events_owner_appointment') ORDER BY seqno",
+    );
+    expect(columns.map((c) => c.name)).toEqual(['owner_id', 'pet_id', 'appointment_id']);
+  });
+
   it('links a medical event to a completed visit of the same pet', async () => {
     const visit = await addVisit('COMPLETED');
     const event = await addEvent({ appointment_id: visit });
