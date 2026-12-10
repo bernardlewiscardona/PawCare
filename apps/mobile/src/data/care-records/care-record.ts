@@ -3,7 +3,12 @@ import type { DataDeps } from '../deps';
 import { UUID } from '../paging';
 import type { SqlConnection } from '../sql';
 
-/** Steps every care-record kind shares (MR-01 medical events, VC-01 vaccines, …). */
+/**
+ * Steps every care-record kind shares (MR-01 medical events, VC-01 vaccines, …).
+ *
+ * Never write the `care_records` row of a Canceled appointment again: its `updated_at` is the
+ * visit's `canceledAt` (AP-04), so any later write would move the "Canceled on" date.
+ */
 
 export interface ActivePet {
   id: string;

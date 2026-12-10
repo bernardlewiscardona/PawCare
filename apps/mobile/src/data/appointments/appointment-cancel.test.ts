@@ -215,7 +215,7 @@ describe('appointments: cancel', () => {
   });
 
   it('checks the reason: 500 characters at most', async () => {
-    const { appointments, valid } = await setup();
+    const { appointments, valid, seedPast } = await setup();
     const future = await appointments.create(valid);
     const e = await rejection(
       appointments.cancel({ id: future.id, version: 1, reason: 'x'.repeat(501) }),
@@ -225,6 +225,13 @@ describe('appointments: cancel', () => {
     expect((await appointments.get(future.id)).status).toBe('PLANNED');
     const saved = await appointments.cancel({ id: future.id, version: 1, reason: 'x'.repeat(500) });
     expect(saved.cancelReason).toHaveLength(500);
+    // Characters, not UTF-16 units or bytes: 500 emoji pass the rule and the column's CHECK.
+    const emoji = await appointments.cancel({
+      id: await seedPast(),
+      version: 1,
+      reason: '🐶'.repeat(500),
+    });
+    expect(emoji.cancelReason).toBe('🐶'.repeat(500));
   });
 
   it('checks the shape', async () => {
