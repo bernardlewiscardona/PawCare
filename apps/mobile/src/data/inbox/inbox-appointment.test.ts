@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ErrorCode } from '@pawcare/core';
+import { createAppointmentRepository } from '../appointments/appointment-repository';
 import { DataError } from '../errors';
 import { APPOINTMENT_FIRES, APPOINTMENT_STARTS, plus, setupInbox } from './inbox-test-setup';
 
@@ -147,6 +148,27 @@ describe('inbox: appointment reminders', () => {
     const { occ, appointment } = await t.firedAppointment();
     await t.appointments.cancel({ id: appointment.id, version: appointment.version });
     const inbox = t.inboxAt(AFTER);
+    expect((await inbox.list()).data.map((item) => item.id)).toEqual([occ.id]);
+    expect((await inbox.open(occ.id)).source).toEqual({ available: false });
+  });
+
+  it('keeps a delivered reminder in the inbox after an outcome, opening as unavailable', async () => {
+    const t = await setupInbox();
+    const { occ, appointment } = await t.firedAppointment();
+    const after = plus(APPOINTMENT_STARTS, 60);
+    // While Planned it still opens after the start, so the owner can record what happened.
+    expect((await t.inboxAt(after).open(occ.id)).source).toMatchObject({ available: true });
+    const appointments = createAppointmentRepository(
+      t.db,
+      { ...t.deps, now: () => new Date(after) },
+      t.ownerId,
+    );
+    await appointments.recordOutcome({
+      id: appointment.id,
+      version: appointment.version,
+      outcome: 'COMPLETED',
+    });
+    const inbox = t.inboxAt(after);
     expect((await inbox.list()).data.map((item) => item.id)).toEqual([occ.id]);
     expect((await inbox.open(occ.id)).source).toEqual({ available: false });
   });

@@ -678,6 +678,17 @@ export interface CancelAppointmentInput {
   reason?: string | null;
 }
 
+/** AP-05: what happened at a visit whose start has passed; the owner's choice, never inferred. */
+export type AppointmentOutcome = 'COMPLETED' | 'MISSED';
+
+/** AP-05: records a started Planned visit's outcome once. */
+export interface RecordAppointmentOutcomeInput {
+  id: string;
+  /** The version you last read; a stale one is `CONFLICT`. */
+  version: number;
+  outcome: AppointmentOutcome;
+}
+
 /** AP-02: Upcoming (Planned, not started), Needs Update (Planned, started) or History (finished). */
 export type AppointmentView = 'UPCOMING' | 'NEEDS_UPDATE' | 'HISTORY';
 export type AppointmentHistoryStatus = 'COMPLETED' | 'CANCELED' | 'MISSED';

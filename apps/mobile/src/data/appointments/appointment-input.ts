@@ -5,6 +5,7 @@ import { INVALID, REQUIRED, asRecord, rejectUnknown } from '../shape';
 import type {
   CancelAppointmentInput,
   CreateAppointmentInput,
+  RecordAppointmentOutcomeInput,
   UpdateAppointmentInput,
 } from '../types';
 
@@ -95,4 +96,17 @@ export function parseCancelAppointmentInput(input: unknown): CancelAppointmentIn
   }
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as CancelAppointmentInput;
+}
+
+const OUTCOMES: readonly unknown[] = ['COMPLETED', 'MISSED'];
+
+/** Checks the shape of an outcome (AP-05): `id`, `version` and `outcome` (Completed or Missed). */
+export function parseRecordOutcomeInput(input: unknown): RecordAppointmentOutcomeInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['id', 'version', 'outcome'], errors);
+  checkIdAndVersion(record, errors);
+  if (!OUTCOMES.includes(record.outcome)) errors.outcome = [INVALID];
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as RecordAppointmentOutcomeInput;
 }
