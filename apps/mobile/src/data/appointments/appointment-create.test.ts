@@ -150,6 +150,7 @@ describe('appointments: create', () => {
         'durationMinutes',
         'status',
         'cancelReason',
+        'canceledAt',
         'outcomeRecordedAt',
         'provenance',
         'version',

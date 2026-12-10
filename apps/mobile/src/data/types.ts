@@ -598,6 +598,8 @@ export interface Appointment {
   cancelReason: string | null;
   /** ISO UTC: when Completed or Missed was recorded (AP-05); otherwise null. */
   outcomeRecordedAt: string | null;
+  /** ISO UTC: when it was canceled (AP-04), for "Canceled on"; otherwise null. */
+  canceledAt: string | null;
   provenance: 'OWNER_ENTERED';
   version: number;
   createdAt: string;
@@ -665,6 +667,15 @@ export interface UpdateAppointmentInput {
   repeated?: 'EARLIER' | 'LATER';
   /** Resend with `true` after the overlap warning to save anyway. */
   confirmOverlap?: boolean;
+}
+
+/** AP-04: cancels a Planned visit in the diary only; the clinic isn't told. */
+export interface CancelAppointmentInput {
+  id: string;
+  /** The version you last read; a stale one is `CONFLICT`. */
+  version: number;
+  /** Optional, up to 500 characters; blank or `null` = no reason. */
+  reason?: string | null;
 }
 
 /** AP-02: Upcoming (Planned, not started), Needs Update (Planned, started) or History (finished). */

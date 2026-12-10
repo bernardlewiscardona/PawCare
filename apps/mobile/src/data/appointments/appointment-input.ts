@@ -2,7 +2,11 @@ import type { FieldErrors } from '@pawcare/core';
 import { validationFailed } from '../errors';
 import { checkIdAndVersion } from '../medical/medical-input';
 import { INVALID, REQUIRED, asRecord, rejectUnknown } from '../shape';
-import type { CreateAppointmentInput, UpdateAppointmentInput } from '../types';
+import type {
+  CancelAppointmentInput,
+  CreateAppointmentInput,
+  UpdateAppointmentInput,
+} from '../types';
 
 const ALLOWED = [
   'petId',
@@ -77,4 +81,18 @@ export function parseUpdateAppointmentInput(input: unknown): UpdateAppointmentIn
   checkOptionalShapes(record, errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as UpdateAppointmentInput;
+}
+
+/** Checks the shape of a cancel (AP-04): `id`, `version` and an optional `reason`. */
+export function parseCancelAppointmentInput(input: unknown): CancelAppointmentInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['id', 'version', 'reason'], errors);
+  checkIdAndVersion(record, errors);
+  const { reason } = record;
+  if (reason !== undefined && reason !== null && typeof reason !== 'string') {
+    errors.reason = [INVALID];
+  }
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as CancelAppointmentInput;
 }
