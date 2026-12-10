@@ -32,10 +32,12 @@ import type {
   AppointmentView,
   CancelAppointmentInput,
   CreateAppointmentInput,
+  RecordAppointmentOutcomeInput,
   UpdateAppointmentInput,
 } from '../types';
 import {
   parseCancelAppointmentInput,
+  parseRecordOutcomeInput,
   parseCreateAppointmentInput,
   parseUpdateAppointmentInput,
 } from './appointment-input';
@@ -49,6 +51,10 @@ const NOT_PLANNED_MESSAGE = "This visit is no longer planned, so it can't be cha
 const OUTCOME_LABEL = { COMPLETED: 'Completed', MISSED: 'Missed' } as const;
 const alreadyMarked = (status: keyof typeof OUTCOME_LABEL) =>
   `This visit is already marked ${OUTCOME_LABEL[status]}, so it can't be canceled.`;
+const outcomeLocked = (status: keyof typeof OUTCOME_LABEL) =>
+  `This visit is already marked ${OUTCOME_LABEL[status]}, so its outcome can't be changed.`;
+const CANCELED_NO_OUTCOME = 'This visit was canceled, so no outcome can be recorded.';
+const NOT_STARTED = 'You can record what happened once the visit has started.';
 
 export interface AppointmentRepository {
   /**
@@ -95,6 +101,17 @@ export interface AppointmentRepository {
    * then the reason (`VALIDATION_FAILED`). `canceledAt` says when. Reminders need no call.
    */
   cancel(input: CancelAppointmentInput): Promise<Appointment>;
+  /**
+   * AP-05: marks a Planned visit Completed or Missed once its start has passed (Needs Update), as
+   * the owner chose; nothing ever records an outcome by itself. Saves the owner as actor and
+   * `outcomeRecordedAt`. Order: shape (`VALIDATION_FAILED`), an unknown, another owner's or an
+   * archived pet's visit (`NOT_FOUND`), the same outcome already recorded (returned as stored,
+   * nothing written: a repeat or double tap is safe), the other outcome or Canceled (`CONFLICT`
+   * naming it), a stale `version` (`CONFLICT`; all carry `details.current`), then a start still in
+   * the future (`VALIDATION_FAILED` on `outcome`; cancel stays available). The visit is then
+   * read-only. Reminders need no call.
+   */
+  recordOutcome(input: RecordAppointmentOutcomeInput): Promise<Appointment>;
 }
 
 interface AppointmentFields {
@@ -434,6 +451,26 @@ export function createAppointmentRepository(
     return { current, reason };
   };
 
+  const prepareOutcome = async (
+    c: SqlConnection,
+    dto: RecordAppointmentOutcomeInput,
+    now: Date,
+  ): Promise<{ done: Appointment } | { current: Appointment }> => {
+    const row = await readActiveAppointment(c, ownerId, dto.id);
+    if (!row) throw notFound();
+    const current = toAppointment(row);
+    if (current.status === dto.outcome) return { done: current };
+    if (current.status === 'COMPLETED' || current.status === 'MISSED') {
+      throw conflict(outcomeLocked(current.status), current);
+    }
+    if (current.status === 'CANCELED') throw conflict(CANCELED_NO_OUTCOME, current);
+    if (current.version !== dto.version) throw conflict(CONFLICT_MESSAGE, current);
+    if (Date.parse(current.startsAt) > now.getTime()) {
+      throw validationFailed({ outcome: [NOT_STARTED] });
+    }
+    return { current };
+  };
+
   return {
     async create(rawInput) {
       const dto = parseCreateAppointmentInput(rawInput);
@@ -585,6 +622,42 @@ export function createAppointmentRepository(
           entityVersion: current.version + 1,
           action: 'appointment.canceled',
           fields: reason === null ? ['status'] : ['status', 'cancelReason'],
+        });
+        return toAppointment((await readAppointment(c, ownerId, current.id))!);
+      });
+    },
+
+    async recordOutcome(rawInput) {
+      const dto = parseRecordOutcomeInput(rawInput);
+      const now = deps.now();
+      const first = await db.read((c) => prepareOutcome(c, dto, now));
+      if ('done' in first) return first.done;
+      return db.write(['care_records', 'appointments', 'change_log'], async (c) => {
+        // Re-check inside the write: a cancel, an edit or the other outcome may have landed.
+        const prepared = await prepareOutcome(c, dto, now);
+        if ('done' in prepared) return prepared.done;
+        const { current } = prepared;
+        const at = now.toISOString();
+
+        const { changes } = await c.run(
+          `UPDATE care_records SET version = version + 1, updated_at = ?
+           WHERE owner_id = ? AND id = ? AND version = ?`,
+          [at, ownerId, current.id, dto.version],
+        );
+        // A safety net, as in `cancel`: the re-check above runs in this transaction.
+        if (changes === 0) throw conflict(CONFLICT_MESSAGE, current);
+        await c.run(
+          `UPDATE appointments SET status = ?, outcome_recorded_at = ?, outcome_actor_id = ?
+            WHERE owner_id = ? AND record_id = ?`,
+          [dto.outcome, at, ownerId, ownerId, current.id],
+        );
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'care_record',
+          entityId: current.id,
+          entityVersion: current.version + 1,
+          action: dto.outcome === 'COMPLETED' ? 'appointment.completed' : 'appointment.missed',
+          fields: ['status'],
         });
         return toAppointment((await readAppointment(c, ownerId, current.id))!);
       });
