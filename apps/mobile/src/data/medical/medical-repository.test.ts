@@ -51,6 +51,7 @@ describe('medical repository: create and get', () => {
       occurrenceDate: '2026-11-20',
       notes: 'Healthy',
       providerName: 'Dr Cruz',
+      appointmentId: null,
       status: 'ACTIVE',
       provenance: 'OWNER_ENTERED',
       voidReason: null,

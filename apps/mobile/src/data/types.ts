@@ -88,6 +88,11 @@ export interface MedicalEvent {
   occurrenceDate: string;
   notes: string | null;
   providerName: string | null;
+  /**
+   * AP-05: the Completed visit these are notes from, or `null`. Show it as notes from that visit,
+   * never as a second appointment. Fixed once set.
+   */
+  appointmentId: string | null;
   status: 'ACTIVE' | 'VOIDED';
   /** Always shown as "Owner-entered", never as verified. */
   provenance: 'OWNER_ENTERED';
@@ -107,6 +112,8 @@ export interface CreateMedicalEventInput {
   providerName?: string;
   /** Set after the owner confirms a date before the pet's birth date. */
   confirmBeforeBirth?: boolean;
+  /** AP-05: links the event to a Completed visit of the same pet (any event type). */
+  appointmentId?: string;
 }
 
 /** MR-04: a field not sent keeps its value; `null` clears `notes` or `providerName`. */
