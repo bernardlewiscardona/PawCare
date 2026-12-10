@@ -258,6 +258,11 @@ function mergeVaccinationUpdate(
 
 const ALREADY_CLOSED = 'This due date is already closed. Choose another one.';
 const CLOSED_DUE = 'A later vaccine closed this due date. Change that vaccine first.';
+const OWN_DUE = "A vaccine can't close its own due date.";
+const CLOSES_LATER =
+  'This vaccine closes the due date of a vaccine given later. Change the date or which due date it closes.';
+const CLOSED_BY_EARLIER =
+  "A later vaccine closed this vaccine's due date. Choose a date on or before it.";
 const CONFLICT_MESSAGE =
   'This vaccine was changed elsewhere. Review the latest version and try again.';
 const VOIDED_MESSAGE = "This vaccine was voided and can't be changed.";
@@ -524,6 +529,38 @@ export function createVaccineRepository(
             throw validationFailed({ nextDueOn: [CLOSED_DUE] });
           }
           const dateChanged = fields.includes('administeredOn');
+          const closingNow = current.fulfills?.dueItemId ?? null;
+          const closureChanged =
+            dto.fulfillsDueItemId !== undefined && dto.fulfillsDueItemId !== closingNow;
+          if (closureChanged) fields.push('fulfillsDueItemId');
+          const administeredOnOf = async (vaccinationId: string) =>
+            (await c.get<{ administered_on: string }>(
+              'SELECT administered_on FROM vaccinations WHERE owner_id = ? AND record_id = ?',
+              [ownerId, vaccinationId],
+            ))!.administered_on;
+
+          let closing: Awaited<ReturnType<typeof checkFulfilledItem>> | undefined;
+          if (closureChanged && typeof dto.fulfillsDueItemId === 'string') {
+            if (dto.fulfillsDueItemId === due?.id) {
+              throw validationFailed({ fulfillsDueItemId: [OWN_DUE] });
+            }
+            closing = await checkFulfilledItem(
+              c,
+              ownerId,
+              record.pet_id,
+              dto.fulfillsDueItemId,
+              next.administeredOn,
+            );
+          } else if (!closureChanged && current.fulfills !== null && dateChanged) {
+            if ((await administeredOnOf(current.fulfills.vaccinationId)) > next.administeredOn) {
+              throw validationFailed({ administeredOn: [CLOSES_LATER] });
+            }
+          }
+          if (dateChanged && due !== null && due.fulfilledByVaccinationId !== null) {
+            if ((await administeredOnOf(due.fulfilledByVaccinationId)) < next.administeredOn) {
+              throw validationFailed({ administeredOn: [CLOSED_BY_EARLIER] });
+            }
+          }
           const pet = (await readActivePet(c, ownerId, record.pet_id))!;
           await checkWarnings(c, ownerId, pet, next, dto, {
             similar: dateChanged || fields.includes('vaccineName'),
@@ -570,6 +607,27 @@ export function createVaccineRepository(
                  WHERE owner_id = ? AND id = ?`,
                 [next.nextDueOn, at, ownerId, due.id],
               );
+            }
+          }
+          if (closureChanged) {
+            // Clear the old link first: one vaccine closes at most one due date.
+            await reopenClosedBy(c, deps, ownerId, record.id, at);
+            if (closing !== undefined) {
+              const closed = await c.run(
+                `UPDATE vaccine_due_items
+                 SET fulfilled_by_vaccination_id = ?, version = version + 1, updated_at = ?
+                 WHERE owner_id = ? AND pet_id = ? AND id = ? AND fulfilled_by_vaccination_id IS NULL`,
+                [record.id, at, ownerId, record.pet_id, closing.itemId],
+              );
+              if (closed.changes !== 1) throw notFound();
+              await recordChange(c, deps, {
+                ownerId,
+                entityType: 'care_record',
+                entityId: closing.sourceId,
+                entityVersion: closing.sourceVersion,
+                action: 'vaccination.due_fulfilled',
+                fields: ['nextDue'],
+              });
             }
           }
           await recordChange(c, deps, {
