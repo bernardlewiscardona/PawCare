@@ -61,6 +61,26 @@ describe('appointments: get', () => {
     });
   });
 
+  it('gives canceledAt only to a canceled visit, from its last update', async () => {
+    const { appointments, pet, db, ownerId } = await setup();
+    for (const status of ['PLANNED', 'COMPLETED', 'MISSED'] as const) {
+      const id = await seedAppointment(db, ownerId, {
+        petId: pet.id,
+        startsAt: '2026-12-01T09:00:00.000Z',
+        status,
+      });
+      expect((await appointments.get(id)).canceledAt).toBeNull();
+    }
+    const id = await seedAppointment(db, ownerId, {
+      petId: pet.id,
+      startsAt: '2026-12-20T09:00:00.000Z',
+      status: 'CANCELED',
+    });
+    const canceled = await appointments.get(id);
+    expect(canceled.canceledAt).toBe(canceled.updatedAt);
+    expect(canceled.canceledAt).not.toBeNull();
+  });
+
   it("doesn't find another owner's visit", async () => {
     const { appointments, db } = await setup();
     const other = await addOtherOwnerPet(db);

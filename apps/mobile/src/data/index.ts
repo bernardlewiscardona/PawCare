@@ -58,6 +58,7 @@ export type {
   AppointmentPage,
   CreateAppointmentInput,
   UpdateAppointmentInput,
+  CancelAppointmentInput,
 } from './types';
 export type { AppointmentRepository } from './appointments/appointment-repository';
 export type { InboxRepository } from './inbox/inbox-repository';

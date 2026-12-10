@@ -11,6 +11,7 @@ import {
   normalizeAppointmentNotes,
   normalizeAppointmentProvider,
   normalizeAppointmentTitle,
+  normalizeCancelReason,
   normalizeProviderContact,
   overlapWarning,
   type FieldErrors,
@@ -29,10 +30,15 @@ import type {
   AppointmentOverlap,
   AppointmentPage,
   AppointmentView,
+  CancelAppointmentInput,
   CreateAppointmentInput,
   UpdateAppointmentInput,
 } from '../types';
-import { parseCreateAppointmentInput, parseUpdateAppointmentInput } from './appointment-input';
+import {
+  parseCancelAppointmentInput,
+  parseCreateAppointmentInput,
+  parseUpdateAppointmentInput,
+} from './appointment-input';
 import { parseAppointmentListQuery } from './appointment-list-input';
 import { mergeAppointmentUpdate } from './appointment-update';
 
@@ -40,6 +46,9 @@ const MINUTE = 60_000;
 const CONFLICT_MESSAGE =
   'This visit was changed elsewhere. Review the latest version and try again.';
 const NOT_PLANNED_MESSAGE = "This visit is no longer planned, so it can't be changed.";
+const OUTCOME_LABEL = { COMPLETED: 'Completed', MISSED: 'Missed' } as const;
+const alreadyMarked = (status: keyof typeof OUTCOME_LABEL) =>
+  `This visit is already marked ${OUTCOME_LABEL[status]}, so it can't be canceled.`;
 
 export interface AppointmentRepository {
   /**
@@ -76,6 +85,16 @@ export interface AppointmentRepository {
    * An edit that changes nothing writes nothing. Reminders follow the visit with no call.
    */
   update(input: UpdateAppointmentInput): Promise<Appointment>;
+  /**
+   * AP-04: cancels a Planned visit (Upcoming or Needs Update; no cutoff) in the diary only. Show
+   * `APPOINTMENT_CANCELED_MESSAGE` on the confirmation; nothing is sent to the clinic. `reason`
+   * is optional (up to 500 characters; blank = none). Order: shape (`VALIDATION_FAILED`), an
+   * unknown, another owner's or an archived pet's visit (`NOT_FOUND`), an already Canceled visit
+   * (returned as stored, nothing written: a repeat or double tap is safe), Completed or Missed
+   * (`CONFLICT` naming the status), a stale `version` (`CONFLICT`; both carry `details.current`),
+   * then the reason (`VALIDATION_FAILED`). `canceledAt` says when. Reminders need no call.
+   */
+  cancel(input: CancelAppointmentInput): Promise<Appointment>;
 }
 
 interface AppointmentFields {
@@ -137,6 +156,8 @@ function toAppointment(row: AppointmentRow): Appointment {
     status: row.status,
     cancelReason: row.cancel_reason,
     outcomeRecordedAt: row.outcome_recorded_at,
+    // Canceled visits are read-only, so their last update is the cancel (AP-04 design).
+    canceledAt: row.status === 'CANCELED' ? row.updated_at : null,
     provenance: row.provenance,
     version: row.version,
     createdAt: row.created_at,
@@ -397,6 +418,22 @@ export function createAppointmentRepository(
     return { current, merged: mergeAppointmentUpdate(current, dto, deps.now()) };
   };
 
+  /** The stored visit and the reason, after the checks; `done` when it is already Canceled. */
+  const prepareCancel = async (
+    c: SqlConnection,
+    dto: CancelAppointmentInput,
+  ): Promise<{ done: Appointment } | { current: Appointment; reason: string | null }> => {
+    const row = await readActiveAppointment(c, ownerId, dto.id);
+    if (!row) throw notFound();
+    const current = toAppointment(row);
+    if (current.status === 'CANCELED') return { done: current };
+    if (current.status !== 'PLANNED') throw conflict(alreadyMarked(current.status), current);
+    if (current.version !== dto.version) throw conflict(CONFLICT_MESSAGE, current);
+    const reason = normalizeCancelReason(dto.reason);
+    if (isRuleError(reason)) throw validationFailed({ reason: [reason.error] });
+    return { current, reason };
+  };
+
   return {
     async create(rawInput) {
       const dto = parseCreateAppointmentInput(rawInput);
@@ -512,6 +549,40 @@ export function createAppointmentRepository(
           entityVersion: current.version + 1,
           action: 'appointment.updated',
           fields,
+        });
+        return toAppointment((await readAppointment(c, ownerId, current.id))!);
+      });
+    },
+
+    async cancel(rawInput) {
+      const dto = parseCancelAppointmentInput(rawInput);
+      // Refusals and a repeat are answered from a read, so no watcher wakes.
+      const first = await db.read((c) => prepareCancel(c, dto));
+      if ('done' in first) return first.done;
+      return db.write(['care_records', 'appointments', 'change_log'], async (c) => {
+        // Re-check inside the write: another cancel, an edit or an outcome may have landed.
+        const prepared = await prepareCancel(c, dto);
+        if ('done' in prepared) return prepared.done;
+        const { current, reason } = prepared;
+
+        const { changes } = await c.run(
+          `UPDATE care_records SET version = version + 1, updated_at = ?
+           WHERE owner_id = ? AND id = ? AND version = ?`,
+          [deps.now().toISOString(), ownerId, current.id, dto.version],
+        );
+        if (changes === 0) throw conflict(CONFLICT_MESSAGE, current);
+        await c.run(
+          `UPDATE appointments SET status = 'CANCELED', cancel_reason = ?
+            WHERE owner_id = ? AND record_id = ?`,
+          [reason, ownerId, current.id],
+        );
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'care_record',
+          entityId: current.id,
+          entityVersion: current.version + 1,
+          action: 'appointment.canceled',
+          fields: reason === null ? ['status'] : ['status', 'cancelReason'],
         });
         return toAppointment((await readAppointment(c, ownerId, current.id))!);
       });
