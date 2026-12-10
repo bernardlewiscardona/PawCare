@@ -91,6 +91,7 @@ export {
   APPOINTMENT_MAX_MINUTES,
   APPOINTMENT_SAVED_MESSAGE,
   APPOINTMENT_UPDATED_MESSAGE,
+  APPOINTMENT_CANCELED_MESSAGE,
   appointmentInterval,
   checkAppointmentDate,
   checkDurationMinutes,
@@ -100,6 +101,7 @@ export {
   normalizeAppointmentNotes,
   normalizeAppointmentProvider,
   normalizeAppointmentTitle,
+  normalizeCancelReason,
   normalizeProviderContact,
   overlapWarning,
 } from './appointment-rules.js';

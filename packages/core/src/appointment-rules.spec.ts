@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  APPOINTMENT_CANCELED_MESSAGE,
   APPOINTMENT_SAVED_MESSAGE,
   APPOINTMENT_UPDATED_MESSAGE,
   appointmentInterval,
@@ -11,6 +12,7 @@ import {
   normalizeAppointmentNotes,
   normalizeAppointmentProvider,
   normalizeAppointmentTitle,
+  normalizeCancelReason,
   normalizeProviderContact,
   overlapWarning,
 } from './appointment-rules.js';
@@ -32,6 +34,22 @@ describe('appointment rules', () => {
     expect(APPOINTMENT_UPDATED_MESSAGE).toBe(
       'This updates your diary only. Contact your clinic to arrange the change.',
     );
+  });
+
+  it('exports the cancel copy verbatim', () => {
+    expect(APPOINTMENT_CANCELED_MESSAGE).toBe(
+      'This cancels the diary entry only. Contact your clinic separately',
+    );
+  });
+
+  it('cancel reason: optional, trimmed, up to 500 code points', () => {
+    const error = { error: 'Enter a reason of up to 500 characters.' };
+    expect(normalizeCancelReason(undefined)).toBeNull();
+    expect(normalizeCancelReason(null)).toBeNull();
+    expect(normalizeCancelReason('   ')).toBeNull();
+    expect(normalizeCancelReason(' Clinic closed ')).toBe('Clinic closed');
+    expect(normalizeCancelReason('🐶'.repeat(500))).toBe('🐶'.repeat(500));
+    expect(normalizeCancelReason('é'.repeat(501))).toEqual(error);
   });
 
   it('title: 1–150 code points, trimmed', () => {
