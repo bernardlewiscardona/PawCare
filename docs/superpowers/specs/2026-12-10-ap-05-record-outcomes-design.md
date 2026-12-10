@@ -1,6 +1,6 @@
 # AP-05 — Record appointment outcomes
 
-Date: 10 Dec 2026 · Status: for approval · Ticket: AP-05 · Branch: `AP-05-record-outcomes` (from
+Date: 10 Dec 2026 · Status: approved 10 Dec 2026 · Ticket: AP-05 · Branch: `AP-05-record-outcomes` (from
 `AP-04-cancel-appointment`) · Spec: `docs/spec/epics/AP.md` (AP-05),
 `docs/superpowers/specs/2026-12-10-ap-04-cancel-appointment-design.md` (refusal order, messages),
 `docs/superpowers/specs/2026-12-09-rm-02-ap-appointment-reminders-design.md` (reminders follow the
