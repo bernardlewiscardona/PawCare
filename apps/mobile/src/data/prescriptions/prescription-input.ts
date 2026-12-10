@@ -5,6 +5,7 @@ import { INVALID, REQUIRED, VERSION, asRecord, rejectUnknown } from '../shape';
 import type {
   CreatePrescriptionInput,
   StopPrescriptionInput,
+  UpdatePrescriptionInput,
   VoidPrescriptionInput,
 } from '../types';
 
@@ -92,4 +93,45 @@ export function parseVoidPrescriptionInput(input: unknown): VoidPrescriptionInpu
   else if (typeof record.reason !== 'string') errors.reason = [INVALID];
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as VoidPrescriptionInput;
+}
+
+/**
+ * Checks the shape of an update (VC-02-EDIT). `null` clears `prescriberName` and `endsOn`;
+ * `stoppedAt` accepts only `null` (undo a Stop). The other fields can't be null, and the pet can't
+ * change. The field rules run in the repository against the merged record.
+ */
+export function parseUpdatePrescriptionInput(input: unknown): UpdatePrescriptionInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(
+    record,
+    ['id', 'version', ...ALLOWED.filter((k) => k !== 'petId'), 'stoppedAt'],
+    errors,
+  );
+  checkIdAndVersion(record, errors);
+  for (const field of ['medicationName', 'doseInstructions', 'startsOn', 'scheduleMode']) {
+    if (record[field] !== undefined && typeof record[field] !== 'string') errors[field] = [INVALID];
+  }
+  if (
+    typeof record.scheduleMode === 'string' &&
+    !(SCHEDULE_MODES as readonly string[]).includes(record.scheduleMode)
+  ) {
+    errors.scheduleMode = [INVALID];
+  }
+  for (const field of ['prescriberName', 'endsOn']) {
+    const value = record[field];
+    if (value !== undefined && value !== null && typeof value !== 'string') {
+      errors[field] = [INVALID];
+    }
+  }
+  const times = record.dailyTimes;
+  if (times !== undefined && !(Array.isArray(times) && times.every((t) => typeof t === 'string'))) {
+    errors.dailyTimes = [INVALID];
+  }
+  if (record.stoppedAt !== undefined && record.stoppedAt !== null) errors.stoppedAt = [INVALID];
+  if (record.confirmBeforeBirth !== undefined && typeof record.confirmBeforeBirth !== 'boolean') {
+    errors.confirmBeforeBirth = [INVALID];
+  }
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as UpdatePrescriptionInput;
 }
