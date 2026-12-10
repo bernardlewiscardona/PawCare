@@ -73,13 +73,14 @@ describe('appointment reminders in the reminder pass', () => {
     ]);
   });
 
-  it('retires the reminder when the visit is canceled', async () => {
-    const { visit, pass, rows, sql } = await setup();
+  it('retires the reminder when the visit is canceled, and adds none', async () => {
+    const { visit, pass, rows, pending, appointments } = await setup();
     const v = await visit(48 * 60);
     await pass();
-    await sql("UPDATE appointments SET status = 'CANCELED' WHERE record_id = ?", [v.id]);
+    await appointments.cancel({ id: v.id, version: v.version });
     await pass();
     expect((await rows(v.id)).map((r) => r.state)).toEqual(['CANCELED']);
+    expect(await pending(v.id)).toEqual([]);
   });
 
   it('retires the reminder when the pet is archived', async () => {
@@ -92,11 +93,11 @@ describe('appointment reminders in the reminder pass', () => {
   });
 
   it("leaves the pet's other visit reminded when one is canceled", async () => {
-    const { visit, pass, pending, sql } = await setup();
+    const { visit, pass, pending, appointments } = await setup();
     const canceled = await visit(48 * 60);
     const kept = await visit(72 * 60);
     await pass();
-    await sql("UPDATE appointments SET status = 'CANCELED' WHERE record_id = ?", [canceled.id]);
+    await appointments.cancel({ id: canceled.id, version: canceled.version });
     await pass();
     expect(await pending(canceled.id)).toEqual([]);
     expect(await pending(kept.id)).toMatchObject([{ trigger_at_utc: plus(kept.startsAt, -1440) }]);
