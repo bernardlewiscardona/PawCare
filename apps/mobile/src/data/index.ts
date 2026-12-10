@@ -15,6 +15,8 @@ export type {
   MedicalEventPage,
   Vaccination,
   CreateVaccinationInput,
+  UpdateVaccinationInput,
+  VoidVaccinationInput,
   VaccinationPage,
   OpenDueItem,
   CareDueItem,

@@ -1,5 +1,6 @@
-import { PAGE_LIMIT, type FieldErrors } from '@pawcare/core';
+import { ErrorCode, PAGE_LIMIT, type FieldErrors } from '@pawcare/core';
 import { DataError, validationFailed } from './errors';
+import { INVALID } from './shape';
 
 /** IDs are UUIDv7; anything else is answered as not found, never looked up. */
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -26,4 +27,25 @@ export function parsePageQuery(query: { limit?: number; cursor?: string }): {
 /** A well-formed cursor that doesn't name a row in this list: same message as a malformed one. */
 export function badCursor(): DataError {
   return validationFailed({ cursor: [CURSOR_MESSAGE] });
+}
+
+/** Page query plus `includeVoided`; every field error is reported together. */
+export function parseVoidableListQuery(query: {
+  limit?: number;
+  cursor?: string;
+  includeVoided?: boolean;
+}): { limit: number; cursor?: string; includeVoided: boolean } {
+  const errors: FieldErrors = {};
+  if (query.includeVoided !== undefined && typeof query.includeVoided !== 'boolean') {
+    errors.includeVoided = [INVALID];
+  }
+  let page: { limit: number; cursor?: string } | undefined;
+  try {
+    page = parsePageQuery(query);
+  } catch (e) {
+    if (!(e instanceof DataError) || e.code !== ErrorCode.VALIDATION_FAILED) throw e;
+    Object.assign(errors, (e.details as { fields: FieldErrors }).fields);
+  }
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return { ...page!, includeVoided: query.includeVoided === true };
 }

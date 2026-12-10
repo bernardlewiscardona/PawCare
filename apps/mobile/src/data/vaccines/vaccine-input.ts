@@ -1,7 +1,8 @@
 import type { FieldErrors } from '@pawcare/core';
 import { validationFailed } from '../errors';
+import { checkIdAndVersion } from '../medical/medical-input';
 import { INVALID, REQUIRED, asRecord, rejectUnknown } from '../shape';
-import type { CreateVaccinationInput } from '../types';
+import type { CreateVaccinationInput, VoidVaccinationInput } from '../types';
 
 const ALLOWED = [
   'petId',
@@ -38,4 +39,16 @@ export function parseCreateVaccinationInput(input: unknown): CreateVaccinationIn
   }
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as CreateVaccinationInput;
+}
+
+/** Checks the shape of a void (VC-01-EDIT); the reason's length rule runs afterwards. */
+export function parseVoidVaccinationInput(input: unknown): VoidVaccinationInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['id', 'version', 'reason'], errors);
+  checkIdAndVersion(record, errors);
+  if (record.reason === undefined) errors.reason = [REQUIRED];
+  else if (typeof record.reason !== 'string') errors.reason = [INVALID];
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as VoidVaccinationInput;
 }
