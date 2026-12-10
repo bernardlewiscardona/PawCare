@@ -21,19 +21,19 @@ PF-04,Archive and restore a pet,User Story,PF,Medium,Proposed,PF-02 AP-03 RM-02,
 MR-01,Record a medical event,User Story,MR,High,Done,PF-02,docs/spec/epics/MR.md
 MR-01-APP,Medical event screens on the phone data layer,Task,MR,High,Proposed,MR-01 LOCAL-01,docs/spec/epics/MR.md
 MR-02,Attach medical documents,User Story,MR,High,Proposed,FN-01 MR-01,docs/spec/epics/MR.md
-MR-03,Browse the unified pet health timeline,User Story,MR,High,In Review,MR-01 VC-01 VC-02,docs/spec/epics/MR.md
+MR-03,Browse the unified pet health timeline,User Story,MR,High,Done,MR-01 VC-01 VC-02,docs/spec/epics/MR.md
 MR-03-APP,Health timeline screen on the phone data layer,Task,MR,High,Proposed,MR-03 LOCAL-01,docs/spec/epics/MR.md
-MR-03-AP,Appointment entries in the health timeline,Task,MR,High,Proposed,MR-03 AP-05,docs/spec/epics/MR.md
-MR-04,Correct or void a medical event,User Story,MR,High,In Review,MR-01 MR-03,docs/spec/epics/MR.md
+MR-03-AP,Appointment entries in the health timeline,Task,MR,High,In Progress,MR-03 AP-05,docs/spec/epics/MR.md
+MR-04,Correct or void a medical event,User Story,MR,High,Done,MR-01 MR-03,docs/spec/epics/MR.md
 MR-04-APP,Medical event edit and void screens on the phone data layer,Task,MR,High,Proposed,MR-04 LOCAL-01,docs/spec/epics/MR.md
 VC-01,Record an administered vaccine,User Story,VC,High,Done,PF-02,docs/spec/epics/VC.md
 VC-01-APP,Vaccine screens on the phone data layer,Task,VC,High,Proposed,VC-01 LOCAL-01,docs/spec/epics/VC.md
 VC-02,Record a prescription and owner-entered schedule,User Story,VC,High,Done,PF-02 RM-01 RM-02,docs/spec/epics/VC.md
 VC-02-APP,Prescription screens on the phone data layer,Task,VC,High,Proposed,VC-02 LOCAL-01,docs/spec/epics/VC.md
 VC-02-EDIT,Correct or void a prescription,Task,VC,High,Proposed,VC-02 RM-02-RX,docs/spec/epics/VC.md
-VC-03,Log a medication dose and stop a prescription,User Story,VC,High,In Review,VC-02 RM-02,docs/spec/epics/VC.md
+VC-03,Log a medication dose and stop a prescription,User Story,VC,High,Done,VC-02 RM-02,docs/spec/epics/VC.md
 VC-03-APP,Dose checklist and Stop screens on the phone data layer,Task,VC,High,Proposed,VC-03 LOCAL-01,docs/spec/epics/VC.md
-VC-04,Review upcoming and overdue care,User Story,VC,High,In Review,VC-01 VC-02 VC-03 RM-02,docs/spec/epics/VC.md
+VC-04,Review upcoming and overdue care,User Story,VC,High,Done,VC-01 VC-02 VC-03 RM-02,docs/spec/epics/VC.md
 VC-04-APP,Care Due screen and due-item picker on the phone data layer,Task,VC,High,Proposed,VC-04 LOCAL-01,docs/spec/epics/VC.md
 VC-01-EDIT,Correct or void a vaccine and reopen the due item it closed,Task,VC,High,Proposed,VC-01 VC-04,docs/spec/epics/VC.md
 AP-01,Record an upcoming pet appointment,User Story,AP,High,Done,FN-01 PF-02,docs/spec/epics/AP.md
@@ -44,15 +44,15 @@ AP-03,Edit or reschedule a diary appointment,User Story,AP,High,Done,AP-01 RM-02
 AP-03-APP,Appointment edit screen and diary-only message on the phone data layer,Task,AP,High,Proposed,AP-03 LOCAL-01,docs/spec/epics/AP.md
 AP-04,Cancel a recorded appointment,User Story,AP,High,Done,AP-01 RM-02,docs/spec/epics/AP.md
 AP-04-APP,Cancel sheet and Canceled visit screen on the phone data layer,Task,AP,High,Proposed,AP-04 LOCAL-01,docs/spec/epics/AP.md
-AP-05,Record appointment outcomes,User Story,AP,High,In Review,AP-01 RM-02,docs/spec/epics/AP.md
+AP-05,Record appointment outcomes,User Story,AP,High,Done,AP-01 RM-02,docs/spec/epics/AP.md
 AP-05-APP,"Outcome sheet, Completed and Missed visit screens and visit notes on the phone data layer",Task,AP,High,Proposed,AP-05 LOCAL-01,docs/spec/epics/AP.md
 RM-01,Set reminder preferences and device permissions,User Story,RM,High,Done,PF-01,docs/spec/epics/RM.md
 RM-01-APP,Reminder settings screens and zone prompts on the phone data layer,Task,RM,High,Proposed,RM-01 LOCAL-01,docs/spec/epics/RM.md
 RM-01-REGEN,Regenerate owner-local reminders after a time-zone change,Task,RM,High,In Review,RM-01 RM-02 RM-02-RX,docs/spec/epics/RM.md
 RM-02,Generate and deliver source-based reminders,User Story,RM,High,Done,,docs/spec/epics/RM.md
-RM-02-RX,Prescription dose reminders and exact alarms,Task,RM,High,In Review,VC-02 RM-02,docs/spec/epics/RM.md
+RM-02-RX,Prescription dose reminders and exact alarms,Task,RM,High,Done,VC-02 RM-02,docs/spec/epics/RM.md
 RM-02-RX-APP,Exact-alarm prompt and settings row on the phone,Task,RM,High,Proposed,RM-02-RX LOCAL-01,docs/spec/epics/RM.md
-RM-02-AP,Appointment reminders,Task,RM,High,In Review,AP-01 RM-02,docs/spec/epics/RM.md
+RM-02-AP,Appointment reminders,Task,RM,High,Done,AP-01 RM-02,docs/spec/epics/RM.md
 RM-02-IN,Inventory alert reminders,Task,RM,High,Proposed,IN-04 RM-02,docs/spec/epics/RM.md
 RM-02-APP,Notification tap routing and delayed label,Task,RM,High,Proposed,RM-02 RM-04,docs/spec/epics/RM.md
 RM-03,Create and manage a custom reminder,User Story,RM,Medium,Done,PF-02 RM-01 RM-02,docs/spec/epics/RM.md
