@@ -6,6 +6,7 @@ import {
   isRuleError,
   localDate,
   normalizeDoseInstructions,
+  normalizeVoidReason,
   normalizeMedicationName,
   normalizePrescriberName,
   prescriptionLifecycle,
@@ -16,33 +17,47 @@ import {
   beforeBirthWarning,
   insertCareRecord,
   readActivePet,
+  readEditableCareRecord,
   readOwnedPetId,
+  voidCareRecord,
 } from '../care-records/care-record';
 import { recordChange } from '../change-log';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
 import { confirmationRequired, conflict, notFound, validationFailed } from '../errors';
-import { UUID, badCursor, parsePageQuery } from '../paging';
+import { UUID, badCursor, parseVoidableListQuery } from '../paging';
 import type { SqlConnection } from '../sql';
 import type {
   CreatePrescriptionInput,
   Prescription,
   PrescriptionPage,
   StopPrescriptionInput,
+  VoidPrescriptionInput,
 } from '../types';
 import { readEligiblePrescriptions } from './eligibility';
-import { parseCreatePrescriptionInput, parseStopPrescriptionInput } from './prescription-input';
+import {
+  parseCreatePrescriptionInput,
+  parseStopPrescriptionInput,
+  parseVoidPrescriptionInput,
+} from './prescription-input';
 
 const CONFLICT_MESSAGE =
   'This prescription was changed elsewhere. Review the latest version and try again.';
+const VOIDED_MESSAGE = "This prescription was voided and can't be changed.";
 
 export interface PrescriptionRepository {
   /** Records an owner-entered prescription and its daily times in one write. */
   create(input: CreatePrescriptionInput): Promise<Prescription>;
   /** Any status, archived pets included. Unknown or another owner's → `NOT_FOUND`. */
   get(id: string): Promise<Prescription>;
-  /** A pet's ACTIVE prescriptions, latest start first, ID as tiebreak; archived pets too. */
-  listForPet(petId: string, query?: { limit?: number; cursor?: string }): Promise<PrescriptionPage>;
+  /**
+   * A pet's ACTIVE prescriptions, latest start first, ID as tiebreak; archived pets too. With
+   * `includeVoided`, voided ones are listed in the same order (VC-02-EDIT's Show voided).
+   */
+  listForPet(
+    petId: string,
+    query?: { limit?: number; cursor?: string; includeVoided?: boolean },
+  ): Promise<PrescriptionPage>;
   /**
    * RM-02-RX: whether any daily schedule still produces doses (fixed daily, not voided, pet not
    * archived, not Ended today in its zone). Decides whether the exact-alarm prompt is offered.
@@ -55,6 +70,13 @@ export interface PrescriptionRepository {
    * → `VALIDATION_FAILED` (`at` errors are keyed `at`).
    */
   stop(input: StopPrescriptionInput): Promise<Prescription>;
+  /**
+   * VC-02-EDIT: voids a prescription in any lifecycle, with a 1–500 character reason. The next
+   * reminder pass ends its future doses and reminders; past and logged doses stay, and new logs
+   * are refused. Unknown, another owner's or archived pet → `NOT_FOUND`; voided or stale
+   * `version` → `CONFLICT` with the current record. There is no un-void.
+   */
+  void(input: VoidPrescriptionInput): Promise<Prescription>;
 }
 
 interface PrescriptionRow {
@@ -76,13 +98,14 @@ interface PrescriptionRow {
   time_zone: string;
   follows_owner_zone: number;
   stopped_at: string | null;
+  schedule_version: number;
 }
 
 const SELECT_PRESCRIPTION = `
   SELECT r.id, r.pet_id, r.status, r.provenance, r.void_reason, r.voided_at, r.version,
          r.created_at, r.updated_at, p.medication_name, p.dose_instructions, p.prescriber_name,
          p.starts_on, p.ends_on, p.schedule_mode, p.time_zone, p.follows_owner_zone,
-         p.stopped_at
+         p.stopped_at, p.schedule_version
   FROM care_records r
   JOIN prescriptions p ON p.owner_id = r.owner_id AND p.record_id = r.id`;
 
@@ -201,6 +224,21 @@ export function createPrescriptionRepository(
   deps: DataDeps,
   ownerId: string,
 ): PrescriptionRepository {
+  /** The record to change: `NOT_FOUND`, then voided and stale `CONFLICT` with the current record. */
+  const readForChange = async (
+    c: SqlConnection,
+    id: string,
+    version: number,
+  ): Promise<{ row: PrescriptionRow; current: Prescription }> => {
+    const record = await readEditableCareRecord(c, ownerId, id, 'PRESCRIPTION');
+    if (!record) throw notFound();
+    const [row] = await readRows(c, ownerId, record.id);
+    const [current] = await toPrescriptions(c, ownerId, [row!], deps.now());
+    if (record.status === 'VOIDED') throw conflict(VOIDED_MESSAGE, current);
+    if (record.version !== version) throw conflict(CONFLICT_MESSAGE, current);
+    return { row: row!, current: current! };
+  };
+
   return {
     async create(rawInput) {
       const dto = parseCreatePrescriptionInput(rawInput);
@@ -298,7 +336,7 @@ export function createPrescriptionRepository(
     },
 
     async listForPet(petId, query = {}) {
-      const { limit, cursor } = parsePageQuery(query);
+      const { limit, cursor, includeVoided } = parseVoidableListQuery(query);
       return db.read(async (c) => {
         const ownedPetId = await readOwnedPetId(c, ownerId, petId);
         if (ownedPetId === undefined) throw notFound();
@@ -315,13 +353,14 @@ export function createPrescriptionRepository(
         // One row per prescription (times are read separately), so LIMIT counts prescriptions.
         const rows = await c.all<PrescriptionRow>(
           `${SELECT_PRESCRIPTION}
-           WHERE r.owner_id = ? AND r.pet_id = ? AND r.status = 'ACTIVE'
+           WHERE r.owner_id = ? AND r.pet_id = ? AND (? = 1 OR r.status = 'ACTIVE')
              AND (? IS NULL OR (r.occurrence_date, r.id) < (?, ?))
            ORDER BY r.occurrence_date DESC, r.id DESC
            LIMIT ?`,
           [
             ownerId,
             ownedPetId,
+            includeVoided ? 1 : 0,
             after?.id ?? null,
             after?.occurrence_date ?? null,
             after?.id ?? null,
@@ -397,6 +436,43 @@ export function createPrescriptionRepository(
           return stopped!;
         },
       );
+    },
+
+    async void(rawInput) {
+      const input = parseVoidPrescriptionInput(rawInput);
+      return db.write(['care_records', 'change_log'], async (c) => {
+        const { row } = await readForChange(c, input.id, input.version);
+        const reason = normalizeVoidReason(input.reason);
+        if (isRuleError(reason)) throw validationFailed({ reason: [reason.error] });
+        const now = deps.now();
+        const at = now.toISOString();
+        const changed = await voidCareRecord(c, {
+          ownerId,
+          id: row.id,
+          version: row.version,
+          reason,
+          at,
+        });
+        if (changed === 0) {
+          const [current] = await toPrescriptions(
+            c,
+            ownerId,
+            await readRows(c, ownerId, row.id),
+            now,
+          );
+          throw conflict(CONFLICT_MESSAGE, current);
+        }
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'care_record',
+          entityId: row.id,
+          entityVersion: row.version + 1,
+          action: 'prescription.voided',
+          fields: ['status', 'voidReason'],
+        });
+        const [voided] = await toPrescriptions(c, ownerId, await readRows(c, ownerId, row.id), now);
+        return voided!;
+      });
     },
 
     async hasDailySchedule() {

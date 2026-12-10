@@ -1,7 +1,12 @@
 import { MAX_INT4, SCHEDULE_MODES, type FieldErrors } from '@pawcare/core';
 import { validationFailed } from '../errors';
+import { checkIdAndVersion } from '../medical/medical-input';
 import { INVALID, REQUIRED, VERSION, asRecord, rejectUnknown } from '../shape';
-import type { CreatePrescriptionInput, StopPrescriptionInput } from '../types';
+import type {
+  CreatePrescriptionInput,
+  StopPrescriptionInput,
+  VoidPrescriptionInput,
+} from '../types';
 
 const ALLOWED = [
   'petId',
@@ -75,4 +80,16 @@ export function parseStopPrescriptionInput(input: unknown): StopPrescriptionInpu
   }
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as StopPrescriptionInput;
+}
+
+/** Checks the shape of a void (VC-02-EDIT); the reason's length rule runs afterwards. */
+export function parseVoidPrescriptionInput(input: unknown): VoidPrescriptionInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['id', 'version', 'reason'], errors);
+  checkIdAndVersion(record, errors);
+  if (record.reason === undefined) errors.reason = [REQUIRED];
+  else if (typeof record.reason !== 'string') errors.reason = [INVALID];
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as VoidPrescriptionInput;
 }
