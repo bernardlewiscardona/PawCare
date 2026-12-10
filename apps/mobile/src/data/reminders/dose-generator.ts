@@ -15,25 +15,36 @@ interface DoseRow {
   logged: number;
 }
 
+/** What decides a schedule's dose instants. */
+export type DoseSchedule = Pick<
+  EligiblePrescription,
+  'timeZone' | 'startsOn' | 'endsOn' | 'dailyTimes'
+>;
+
 /**
- * RM-02-RX: the future doses (`> now`, `<= until`) of one prescription, in its zone. A time in a
- * spring-forward gap moves to the first valid time and a repeated time takes its first instant
- * (`resolveLocalTime`); two times that land on one instant make one dose.
+ * The schedule's dose instants with `from <= instant <= to` (ISO UTC), sorted, in its zone. A time
+ * in a spring-forward gap moves to the first valid time and a repeated time takes its first instant
+ * (`resolveLocalTime`); two times that land on one instant make one dose. VC-02-EDIT uses it for
+ * the doses a Stop cancelled.
  */
-function desiredInstants(rx: EligiblePrescription, now: string, until: Date): string[] {
+export function scheduledInstantsBetween(rx: DoseSchedule, from: string, to: string): string[] {
   const out = new Set<string>();
-  const last = localDate(rx.timeZone, until);
-  let date = localDate(rx.timeZone, new Date(now));
+  const last = localDate(rx.timeZone, new Date(to));
+  let date = localDate(rx.timeZone, new Date(from));
   if (date < rx.startsOn) date = rx.startsOn;
   const end = rx.endsOn !== null && rx.endsOn < last ? rx.endsOn : last;
-  const limit = until.toISOString();
   for (; date <= end; date = addDays(date, 1)) {
     for (const time of rx.dailyTimes) {
       const { instant } = resolveLocalTime(date, time, rx.timeZone);
-      if (instant > now && instant <= limit) out.add(instant);
+      if (instant >= from && instant <= to) out.add(instant);
     }
   }
   return [...out].sort();
+}
+
+/** RM-02-RX: the future doses (`> now`, `<= until`) of one prescription, in its zone. */
+function desiredInstants(rx: EligiblePrescription, now: string, until: Date): string[] {
+  return scheduledInstantsBetween(rx, now, until.toISOString()).filter((i) => i > now);
 }
 
 /**
