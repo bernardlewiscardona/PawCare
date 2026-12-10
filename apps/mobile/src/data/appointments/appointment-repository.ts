@@ -570,6 +570,8 @@ export function createAppointmentRepository(
            WHERE owner_id = ? AND id = ? AND version = ?`,
           [deps.now().toISOString(), ownerId, current.id, dto.version],
         );
+        // A safety net, as in `update`: the re-check above runs in this transaction, so a stale
+        // version is refused before this point and no test can reach this line.
         if (changes === 0) throw conflict(CONFLICT_MESSAGE, current);
         await c.run(
           `UPDATE appointments SET status = 'CANCELED', cancel_reason = ?
