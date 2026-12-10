@@ -14,6 +14,10 @@ export const APPOINTMENT_SAVED_MESSAGE =
 export const APPOINTMENT_UPDATED_MESSAGE =
   'This updates your diary only. Contact your clinic to arrange the change.';
 
+/** Shown on the Cancel confirmation, verbatim (AP-04). The clinic isn't told. */
+export const APPOINTMENT_CANCELED_MESSAGE =
+  'This cancels the diary entry only. Contact your clinic separately';
+
 /** The longest visit, in minutes. */
 export const APPOINTMENT_MAX_MINUTES = 480;
 
@@ -22,6 +26,12 @@ const MINUTE = 60_000;
 /** Optional text: blank becomes `null`; otherwise 1–max trimmed code points. */
 function optionalText(value: string, max: number, error: string): string | null | RuleError {
   return value.trim() === '' ? null : normalizeOptionalText(value, max, error);
+}
+
+/** AP-04: the optional reason for canceling. Missing or blank → `null`; else 1–500 code points. */
+export function normalizeCancelReason(value: string | null | undefined): string | null | RuleError {
+  if (value === null || value === undefined) return null;
+  return optionalText(value, 500, 'Enter a reason of up to 500 characters.');
 }
 
 /** The title or reason: 1–150 trimmed code points. */
