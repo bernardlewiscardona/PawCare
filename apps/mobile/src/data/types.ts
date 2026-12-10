@@ -202,6 +202,34 @@ export interface CreateVaccinationInput {
   confirmBeforeBirth?: boolean;
 }
 
+/**
+ * VC-01-EDIT: corrects an ACTIVE vaccination. A field not sent keeps its value; `null` clears
+ * `providerName`, `batchLabel` or `nextDueOn`, and reopens the due date `fulfillsDueItemId` closed.
+ */
+export interface UpdateVaccinationInput {
+  id: string;
+  /** The version you last read; a stale one is `CONFLICT`. */
+  version: number;
+  vaccineName?: string;
+  administeredOn?: string;
+  providerName?: string | null;
+  batchLabel?: string | null;
+  nextDueOn?: string | null;
+  /** Closes this open due date instead of the current one (VC-04's rules); `null` closes none. */
+  fulfillsDueItemId?: string | null;
+  /** Set after the owner confirms a vaccine with the same name on the same date. */
+  confirmSimilar?: boolean;
+  /** Set after the owner confirms a new date before the pet's birth date. */
+  confirmBeforeBirth?: boolean;
+}
+
+/** VC-01-EDIT: voids an ACTIVE vaccination; the reason (1–500 characters) is kept with it. */
+export interface VoidVaccinationInput {
+  id: string;
+  version: number;
+  reason: string;
+}
+
 export interface VaccinationPage {
   data: Vaccination[];
   nextCursor: string | null;

@@ -5,6 +5,7 @@ import {
   normalizeBatchLabel,
   normalizeProviderName,
   normalizeVaccineName,
+  normalizeVoidReason,
   type FieldErrors,
 } from '@pawcare/core';
 import {
@@ -12,25 +13,47 @@ import {
   insertCareRecord,
   ownerToday,
   readActivePet,
+  readEditableCareRecord,
   readOwnedPetId,
+  voidCareRecord,
   type ActivePet,
+  type EditableCareRecord,
 } from '../care-records/care-record';
 import { recordChange } from '../change-log';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
-import { confirmationRequired, notFound, validationFailed } from '../errors';
-import { UUID, badCursor, parsePageQuery } from '../paging';
+import { confirmationRequired, conflict, notFound, validationFailed } from '../errors';
+import { UUID, badCursor, parseVoidableListQuery } from '../paging';
 import type { SqlConnection } from '../sql';
-import type { CreateVaccinationInput, OpenDueItem, Vaccination, VaccinationPage } from '../types';
-import { parseCreateVaccinationInput } from './vaccine-input';
+import type {
+  CreateVaccinationInput,
+  OpenDueItem,
+  Vaccination,
+  VaccinationPage,
+  VoidVaccinationInput,
+} from '../types';
+import { parseCreateVaccinationInput, parseVoidVaccinationInput } from './vaccine-input';
 
 export interface VaccineRepository {
   /** Records an owner-entered vaccination (and its due item) in one write. */
   create(input: CreateVaccinationInput): Promise<Vaccination>;
   /** Any status, archived pets included. Unknown or another owner's → `NOT_FOUND`. */
   get(id: string): Promise<Vaccination>;
-  /** A pet's ACTIVE vaccinations, newest administration first, ID as tiebreak; archived pets too. */
-  listForPet(petId: string, query?: { limit?: number; cursor?: string }): Promise<VaccinationPage>;
+  /**
+   * Voids an ACTIVE vaccination with a 1–500 character reason (VC-01-EDIT), reopening the due date
+   * it closed in the same write. Its own due date leaves Care Due and reminders; a later vaccine's
+   * closure of it stays. Errors in order: shape → `NOT_FOUND` (also for an archived pet's record)
+   * → voided or stale `version` → `CONFLICT` with `details.current` → reason. Can't be undone.
+   */
+  void(input: VoidVaccinationInput): Promise<Vaccination>;
+  /**
+   * A pet's vaccinations, newest administration first, ID as tiebreak; archived pets too. Voided
+   * ones only with `includeVoided: true` (VC-01-EDIT).
+   */
+  listForPet(
+    petId: string,
+    query?: { limit?: number; cursor?: string; includeVoided?: boolean },
+  ): Promise<VaccinationPage>;
   /**
    * Open due dates of a pet's ACTIVE vaccinations, by due date then ID; archived pets too. Unknown
    * or another owner's pet → `NOT_FOUND`.
@@ -150,6 +173,9 @@ function normalizeVaccination(dto: CreateVaccinationInput, today: string): Vacci
 }
 
 const ALREADY_CLOSED = 'This due date is already closed. Choose another one.';
+const CONFLICT_MESSAGE =
+  'This vaccine was changed elsewhere. Review the latest version and try again.';
+const VOIDED_MESSAGE = "This vaccine was voided and can't be changed.";
 const NOT_BEFORE = 'Choose a due date from a vaccine given on or before this one.';
 
 /**
@@ -236,6 +262,41 @@ export async function readVaccinations(
   return new Map(rows.map((row) => [row.id, toVaccination(row, today)]));
 }
 
+/**
+ * Reopens the due date this vaccination closed, if any: clears the link, bumps the due row, and
+ * logs `vaccination.due_reopened` on the due date's source record.
+ */
+async function reopenClosedBy(
+  c: SqlConnection,
+  deps: DataDeps,
+  ownerId: string,
+  vaccinationId: string,
+  at: string,
+): Promise<void> {
+  const closed = await c.get<{ id: string; source_id: string; source_version: number }>(
+    `SELECT d.id, d.vaccination_id AS source_id, r.version AS source_version
+     FROM vaccine_due_items d
+     JOIN care_records r ON r.owner_id = d.owner_id AND r.id = d.vaccination_id
+     WHERE d.owner_id = ? AND d.fulfilled_by_vaccination_id = ?`,
+    [ownerId, vaccinationId],
+  );
+  if (!closed) return;
+  await c.run(
+    `UPDATE vaccine_due_items
+     SET fulfilled_by_vaccination_id = NULL, version = version + 1, updated_at = ?
+     WHERE owner_id = ? AND id = ?`,
+    [at, ownerId, closed.id],
+  );
+  await recordChange(c, deps, {
+    ownerId,
+    entityType: 'care_record',
+    entityId: closed.source_id,
+    entityVersion: closed.source_version,
+    action: 'vaccination.due_reopened',
+    fields: ['nextDue'],
+  });
+}
+
 async function readVaccination(c: SqlConnection, ownerId: string, id: string) {
   return c.get<VaccinationRow>(`${SELECT_VACCINATION} WHERE r.owner_id = ? AND r.id = ?`, [
     ownerId,
@@ -248,6 +309,23 @@ export function createVaccineRepository(
   deps: DataDeps,
   ownerId: string,
 ): VaccineRepository {
+  const readCurrent = async (c: SqlConnection, id: string) =>
+    toVaccination((await readVaccination(c, ownerId, id))!, await ownerToday(c, ownerId, deps));
+
+  /** The record to change: `NOT_FOUND` (archived pet too), then voided or stale → `CONFLICT`. */
+  const readForChange = async (
+    c: SqlConnection,
+    id: string,
+    version: number,
+  ): Promise<{ record: EditableCareRecord; current: Vaccination }> => {
+    const record = await readEditableCareRecord(c, ownerId, id, 'VACCINE');
+    if (!record) throw notFound();
+    const current = await readCurrent(c, record.id);
+    if (record.status === 'VOIDED') throw conflict(VOIDED_MESSAGE, current);
+    if (record.version !== version) throw conflict(CONFLICT_MESSAGE, current);
+    return { record, current };
+  };
+
   return {
     async create(rawInput) {
       const dto = parseCreateVaccinationInput(rawInput);
@@ -341,8 +419,37 @@ export function createVaccineRepository(
       );
     },
 
+    async void(rawInput) {
+      const dto = parseVoidVaccinationInput(rawInput);
+      return db.write(['care_records', 'vaccine_due_items', 'change_log'], async (c) => {
+        const { record, current } = await readForChange(c, dto.id, dto.version);
+        const reason = normalizeVoidReason(dto.reason);
+        if (isRuleError(reason)) throw validationFailed({ reason: [reason.error] });
+
+        const at = deps.now().toISOString();
+        const changes = await voidCareRecord(c, {
+          ownerId,
+          id: record.id,
+          version: dto.version,
+          reason,
+          at,
+        });
+        if (changes === 0) throw conflict(CONFLICT_MESSAGE, current);
+        await reopenClosedBy(c, deps, ownerId, record.id, at);
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'care_record',
+          entityId: record.id,
+          entityVersion: record.version + 1,
+          action: 'vaccination.voided',
+          fields: ['status', 'voidReason'],
+        });
+        return readCurrent(c, record.id);
+      });
+    },
+
     async listForPet(petId, query = {}) {
-      const { limit, cursor } = parsePageQuery(query);
+      const { limit, cursor, includeVoided } = parseVoidableListQuery(query);
       return db.read(async (c) => {
         const ownedPetId = await readOwnedPetId(c, ownerId, petId);
         if (ownedPetId === undefined) throw notFound();
@@ -358,13 +465,14 @@ export function createVaccineRepository(
         }
         const rows = await c.all<VaccinationRow>(
           `${SELECT_VACCINATION}
-           WHERE r.owner_id = ? AND r.pet_id = ? AND r.status = 'ACTIVE'
+           WHERE r.owner_id = ? AND r.pet_id = ? AND (? = 1 OR r.status = 'ACTIVE')
              AND (? IS NULL OR (r.occurrence_date, r.id) < (?, ?))
            ORDER BY r.occurrence_date DESC, r.id DESC
            LIMIT ?`,
           [
             ownerId,
             ownedPetId,
+            includeVoided ? 1 : 0,
             after?.id ?? null,
             after?.occurrence_date ?? null,
             after?.id ?? null,

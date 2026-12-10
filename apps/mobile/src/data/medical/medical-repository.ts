@@ -1,5 +1,4 @@
 import {
-  ErrorCode,
   checkMedicalEventDate,
   isRuleError,
   normalizeMedicalNotes,
@@ -12,7 +11,7 @@ import {
 import { recordChange } from '../change-log';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
-import { DataError, confirmationRequired, conflict, notFound, validationFailed } from '../errors';
+import { confirmationRequired, conflict, notFound, validationFailed } from '../errors';
 import {
   beforeBirthWarning,
   insertCareRecord,
@@ -23,8 +22,7 @@ import {
   voidCareRecord,
   type EditableCareRecord,
 } from '../care-records/care-record';
-import { UUID, badCursor, parsePageQuery } from '../paging';
-import { INVALID } from '../shape';
+import { UUID, badCursor, parseVoidableListQuery } from '../paging';
 import type { SqlConnection } from '../sql';
 import type {
   CreateMedicalEventInput,
@@ -235,27 +233,6 @@ async function mergeMedicalUpdate(
   return { next, fields: order.filter((field) => next[field] !== current[field]) };
 }
 
-/** Page query plus `includeVoided`; every field error is reported together. */
-function parseMedicalListQuery(query: {
-  limit?: number;
-  cursor?: string;
-  includeVoided?: boolean;
-}): { limit: number; cursor?: string; includeVoided: boolean } {
-  const errors: FieldErrors = {};
-  if (query.includeVoided !== undefined && typeof query.includeVoided !== 'boolean') {
-    errors.includeVoided = [INVALID];
-  }
-  let page: { limit: number; cursor?: string } | undefined;
-  try {
-    page = parsePageQuery(query);
-  } catch (e) {
-    if (!(e instanceof DataError) || e.code !== ErrorCode.VALIDATION_FAILED) throw e;
-    Object.assign(errors, (e.details as { fields: FieldErrors }).fields);
-  }
-  if (Object.keys(errors).length > 0) throw validationFailed(errors);
-  return { ...page!, includeVoided: query.includeVoided === true };
-}
-
 export function createMedicalRepository(
   db: Database,
   deps: DataDeps,
@@ -415,7 +392,7 @@ export function createMedicalRepository(
     },
 
     async listForPet(petId, query = {}) {
-      const { limit, cursor, includeVoided } = parseMedicalListQuery(query);
+      const { limit, cursor, includeVoided } = parseVoidableListQuery(query);
       return db.read(async (c) => {
         const ownedPetId = await readOwnedPetId(c, ownerId, petId);
         if (ownedPetId === undefined) throw notFound();
