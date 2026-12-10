@@ -44,7 +44,8 @@ AP-03,Edit or reschedule a diary appointment,User Story,AP,High,Done,AP-01 RM-02
 AP-03-APP,Appointment edit screen and diary-only message on the phone data layer,Task,AP,High,Proposed,AP-03 LOCAL-01,docs/spec/epics/AP.md
 AP-04,Cancel a recorded appointment,User Story,AP,High,Done,AP-01 RM-02,docs/spec/epics/AP.md
 AP-04-APP,Cancel sheet and Canceled visit screen on the phone data layer,Task,AP,High,Proposed,AP-04 LOCAL-01,docs/spec/epics/AP.md
-AP-05,Record appointment outcomes,User Story,AP,High,Proposed,AP-01 RM-02,docs/spec/epics/AP.md
+AP-05,Record appointment outcomes,User Story,AP,High,In Review,AP-01 RM-02,docs/spec/epics/AP.md
+AP-05-APP,"Outcome sheet, Completed and Missed visit screens and visit notes on the phone data layer",Task,AP,High,Proposed,AP-05 LOCAL-01,docs/spec/epics/AP.md
 RM-01,Set reminder preferences and device permissions,User Story,RM,High,Done,PF-01,docs/spec/epics/RM.md
 RM-01-APP,Reminder settings screens and zone prompts on the phone data layer,Task,RM,High,Proposed,RM-01 LOCAL-01,docs/spec/epics/RM.md
 RM-01-REGEN,Regenerate owner-local reminders after a time-zone change,Task,RM,High,In Review,RM-01 RM-02 RM-02-RX,docs/spec/epics/RM.md
