@@ -124,7 +124,8 @@ function toVaccination(row: VaccinationRow, today: string): Vaccination {
         : {
             id: row.due_id,
             dueOn: row.due_on,
-            overdue: row.fulfilled_by === null && row.due_on < today,
+            // A voided vaccine's due date is history: never Overdue.
+            overdue: row.status === 'ACTIVE' && row.fulfilled_by === null && row.due_on < today,
             fulfilledByVaccinationId: row.fulfilled_by,
           },
     fulfills:
@@ -259,6 +260,7 @@ function mergeVaccinationUpdate(
 const ALREADY_CLOSED = 'This due date is already closed. Choose another one.';
 const CLOSED_DUE = 'A later vaccine closed this due date. Change that vaccine first.';
 const OWN_DUE = "A vaccine can't close its own due date.";
+const LOOP = "These vaccines would close each other's due dates. Choose another one.";
 const CLOSES_LATER =
   'This vaccine closes the due date of a vaccine given later. Change the date or which due date it closes.';
 const CLOSED_BY_EARLIER =
@@ -353,6 +355,32 @@ export async function readVaccinations(
     [ownerId, ...ids],
   );
   return new Map(rows.map((row) => [row.id, toVaccination(row, today)]));
+}
+
+/**
+ * True when `sourceId` already closes `vaccinationId`'s due date, directly or through a chain of
+ * vaccines (each closes at most one due date), so `vaccinationId` closing `sourceId`'s due date
+ * would make a loop. Possible only between vaccines given on the same day.
+ */
+async function closesThroughChain(
+  c: SqlConnection,
+  ownerId: string,
+  sourceId: string,
+  vaccinationId: string,
+): Promise<boolean> {
+  const seen = new Set<string>();
+  let at: string | undefined = sourceId;
+  while (at !== undefined && !seen.has(at)) {
+    if (at === vaccinationId) return true;
+    seen.add(at);
+    const closed: { source_id: string } | undefined = await c.get<{ source_id: string }>(
+      `SELECT vaccination_id AS source_id FROM vaccine_due_items
+       WHERE owner_id = ? AND fulfilled_by_vaccination_id = ?`,
+      [ownerId, at],
+    );
+    at = closed?.source_id;
+  }
+  return false;
 }
 
 /**
@@ -551,6 +579,9 @@ export function createVaccineRepository(
               dto.fulfillsDueItemId,
               next.administeredOn,
             );
+            if (await closesThroughChain(c, ownerId, closing.sourceId, record.id)) {
+              throw validationFailed({ fulfillsDueItemId: [LOOP] });
+            }
           } else if (!closureChanged && current.fulfills !== null && dateChanged) {
             if ((await administeredOnOf(current.fulfills.vaccinationId)) > next.administeredOn) {
               throw validationFailed({ administeredOn: [CLOSES_LATER] });
