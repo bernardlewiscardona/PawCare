@@ -61,9 +61,7 @@ describe('inbox: appointment reminders', () => {
     const t = await setupInbox();
     const { occ, appointment } = await t.firedAppointment();
     const followUp = await t.inboxAt(AFTER).snooze(occ.id);
-    await t.sql("UPDATE appointments SET status = 'CANCELED' WHERE record_id = ?", [
-      appointment.id,
-    ]);
+    await t.appointments.cancel({ id: appointment.id, version: appointment.version });
     await t.pass(plus(AFTER, 1));
     expect(await t.occurrence(followUp.id)).toMatchObject({ state: 'CANCELED' });
   });
@@ -104,9 +102,7 @@ describe('inbox: appointment reminders', () => {
   it('refuses a snooze once the visit is canceled', async () => {
     const t = await setupInbox();
     const { occ, appointment } = await t.firedAppointment();
-    await t.sql("UPDATE appointments SET status = 'CANCELED' WHERE record_id = ?", [
-      appointment.id,
-    ]);
+    await t.appointments.cancel({ id: appointment.id, version: appointment.version });
     const error = await rejection(t.inboxAt(plus(AFTER, 5)).snooze(occ.id));
     expect(error.code).toBe(ErrorCode.CONFLICT);
     expect(error.message).toBe('This reminder is no longer available.');
@@ -142,10 +138,17 @@ describe('inbox: appointment reminders', () => {
   it('opens as unavailable once the visit is canceled', async () => {
     const t = await setupInbox();
     const { occ, appointment } = await t.firedAppointment();
-    await t.sql("UPDATE appointments SET status = 'CANCELED' WHERE record_id = ?", [
-      appointment.id,
-    ]);
+    await t.appointments.cancel({ id: appointment.id, version: appointment.version });
     expect((await t.inboxAt(AFTER).open(occ.id)).source).toEqual({ available: false });
+  });
+
+  it('keeps a delivered reminder in the inbox after the visit is canceled', async () => {
+    const t = await setupInbox();
+    const { occ, appointment } = await t.firedAppointment();
+    await t.appointments.cancel({ id: appointment.id, version: appointment.version });
+    const inbox = t.inboxAt(AFTER);
+    expect((await inbox.list()).data.map((item) => item.id)).toEqual([occ.id]);
+    expect((await inbox.open(occ.id)).source).toEqual({ available: false });
   });
 
   it("hides an archived pet's visit reminder", async () => {
