@@ -14,13 +14,27 @@ import { parseTimelineQuery } from './timeline-input';
 export interface TimelineRepository {
   /**
    * MR-03: a pet's health history (medical events, vaccines given, started prescriptions and,
-   * from MR-03-AP, Completed visits), newest date first, ID as tiebreak, each record once with the
-   * record itself. Derived on each call, never stored. A prescription is listed from its start
+   * from MR-03-AP, Completed visits), newest date first; within a date, visits by start instant
+   * (latest first) before the date-only records; then newest-entered first. Each record once with
+   * the record itself. Derived on each call, never stored. A prescription is listed from its start
    * date in its own zone; a visit only once Completed (never Planned, Missed or Canceled); voided
    * records only with `includeVoided`. The pet may be archived; a malformed, unknown or another owner's
    * `petId` is `NOT_FOUND`. A `cursor` that names no record of this pet is `VALIDATION_FAILED`.
    */
   list(query: TimelineQuery): Promise<TimelinePage>;
+}
+
+/**
+ * The middle sort key: a visit's start instant, `''` for date-only records. `''` sorts below every
+ * ISO instant, so within a date the visits come first (latest start first) and the date-only
+ * records follow, and the row comparison of the cursor never meets NULL.
+ */
+const START_KEY = "COALESCE(a.starts_at_utc, '')";
+
+interface Position {
+  occurrence_date: string;
+  start_key: string;
+  id: string;
 }
 
 interface PageRow {
@@ -42,12 +56,14 @@ export function createTimelineRepository(
         const petId = await readOwnedPetId(c, ownerId, query.petId);
         if (petId === undefined) throw notFound();
 
-        let after: { occurrence_date: string; id: string } | undefined;
+        let after: Position | undefined;
         if (query.cursor !== undefined) {
-          after = await c.get<{ occurrence_date: string; id: string }>(
-            `SELECT occurrence_date, id FROM care_records
-             WHERE owner_id = ? AND pet_id = ? AND id = ?
-               AND kind IN ('MEDICAL', 'VACCINE', 'PRESCRIPTION', 'APPOINTMENT')`,
+          after = await c.get<Position>(
+            `SELECT r.occurrence_date, ${START_KEY} AS start_key, r.id
+             FROM care_records r
+             LEFT JOIN appointments a ON a.owner_id = r.owner_id AND a.record_id = r.id
+             WHERE r.owner_id = ? AND r.pet_id = ? AND r.id = ?
+               AND r.kind IN ('MEDICAL', 'VACCINE', 'PRESCRIPTION', 'APPOINTMENT')`,
             [ownerId, petId, query.cursor],
           );
           if (!after) throw badCursor();
@@ -78,8 +94,8 @@ export function createTimelineRepository(
              AND (? IS NULL OR r.occurrence_date <= ?)
              AND (r.kind <> 'PRESCRIPTION'
                OR r.occurrence_date <= (SELECT value FROM json_each(?) WHERE key = p.time_zone))
-             AND (? IS NULL OR (r.occurrence_date, r.id) < (?, ?))
-           ORDER BY r.occurrence_date DESC, r.id DESC
+             AND (? IS NULL OR (r.occurrence_date, ${START_KEY}, r.id) < (?, ?, ?))
+           ORDER BY r.occurrence_date DESC, ${START_KEY} DESC, r.id DESC
            LIMIT ?`,
           [
             ownerId,
@@ -94,6 +110,7 @@ export function createTimelineRepository(
             todayByZone,
             after?.id ?? null,
             after?.occurrence_date ?? null,
+            after?.start_key ?? null,
             after?.id ?? null,
             limit + 1,
           ],
