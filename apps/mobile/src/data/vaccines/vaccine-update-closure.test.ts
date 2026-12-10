@@ -260,3 +260,59 @@ describe('vaccine repository: update which due date it closes', () => {
     expect(await snapshot(t.db)).toEqual(before);
   });
 });
+
+describe('vaccine repository: closure loops', () => {
+  const LOOP = "These vaccines would close each other's due dates. Choose another one.";
+
+  it('refuses two vaccines closing each other', async () => {
+    const t = await setup();
+    const a = await t.vaccines.create({
+      petId: t.pet.id,
+      vaccineName: 'FeLV',
+      administeredOn: '2026-11-01',
+      nextDueOn: '2027-11-01',
+    });
+    const b = await t.vaccines.create({
+      petId: t.pet.id,
+      vaccineName: 'FeLV booster',
+      administeredOn: '2026-11-01',
+      nextDueOn: '2027-11-01',
+      fulfillsDueItemId: a.nextDue!.id,
+    });
+    const before = await snapshot(t.db);
+    const e = await rejection(
+      t.vaccines.update({ id: a.id, version: 1, fulfillsDueItemId: b.nextDue!.id }),
+    );
+    expect([e.code, fieldsOf(e)]).toEqual(['VALIDATION_FAILED', { fulfillsDueItemId: [LOOP] }]);
+    expect(await snapshot(t.db)).toEqual(before);
+  });
+
+  it('refuses a loop through a third vaccine', async () => {
+    const t = await setup();
+    const day = '2026-11-01';
+    const a = await t.vaccines.create({
+      petId: t.pet.id,
+      vaccineName: 'A',
+      administeredOn: day,
+      nextDueOn: '2027-11-01',
+    });
+    const b = await t.vaccines.create({
+      petId: t.pet.id,
+      vaccineName: 'B',
+      administeredOn: day,
+      nextDueOn: '2027-11-01',
+      fulfillsDueItemId: a.nextDue!.id,
+    });
+    const c = await t.vaccines.create({
+      petId: t.pet.id,
+      vaccineName: 'C',
+      administeredOn: day,
+      nextDueOn: '2027-11-01',
+      fulfillsDueItemId: b.nextDue!.id,
+    });
+    const e = await rejection(
+      t.vaccines.update({ id: a.id, version: 1, fulfillsDueItemId: c.nextDue!.id }),
+    );
+    expect(fieldsOf(e)).toEqual({ fulfillsDueItemId: [LOOP] });
+  });
+});

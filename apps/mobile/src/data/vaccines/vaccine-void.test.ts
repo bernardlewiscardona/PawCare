@@ -228,3 +228,19 @@ describe('vaccine repository: list voided', () => {
     expect([e.code, fieldsOf(e)]).toEqual(['VALIDATION_FAILED', { includeVoided: [INVALID] }]);
   });
 });
+
+describe('vaccine repository: a voided due date', () => {
+  it('is never Overdue', async () => {
+    const t = await setup();
+    const v = await t.vaccines.create({
+      petId: t.pet.id,
+      vaccineName: 'DHPP',
+      administeredOn: '2025-11-10',
+      nextDueOn: '2026-11-10',
+    });
+    expect(v.nextDue?.overdue).toBe(true);
+    const voided = await t.vaccines.void({ id: v.id, version: 1, reason: 'Wrong pet' });
+    expect(voided.nextDue).toMatchObject({ dueOn: '2026-11-10', overdue: false });
+    expect((await t.vaccines.get(v.id)).nextDue?.overdue).toBe(false);
+  });
+});
