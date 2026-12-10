@@ -36,12 +36,16 @@ describe('parseTimelineQuery', () => {
     expect(parseTimelineQuery({ petId: PET })).toEqual({ petId: PET, includeVoided: false });
   });
 
-  it.each(['MEDICAL', 'VACCINE', 'PRESCRIPTION'])('accepts kind %s', (kind) => {
+  it.each(['MEDICAL', 'VACCINE', 'PRESCRIPTION', 'APPOINTMENT'])('accepts kind %s', (kind) => {
     expect(parseTimelineQuery({ petId: PET, kind }).kind).toBe(kind);
   });
 
-  it.each(['medical', 'APPOINTMENT', 42])('rejects kind %s', (kind) => {
+  it.each(['medical', 'VISIT', 42])('rejects kind %s', (kind) => {
     expect(fieldsOf({ petId: PET, kind })).toEqual({ kind: [KIND_MESSAGE] });
+  });
+
+  it('names every kind in the kind message', () => {
+    expect(KIND_MESSAGE).toBe('Choose Medical, Vaccine, Prescription or Visit.');
   });
 
   it.each(['2026-02-30', '2026-13-01', '7 Dec 2026', 20261207])('rejects the date %s', (date) => {

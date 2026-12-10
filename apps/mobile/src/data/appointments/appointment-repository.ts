@@ -145,13 +145,15 @@ interface AppointmentRow {
   updated_at: string;
 }
 
-const SELECT_APPOINTMENT = `
+const APPOINTMENT_FROM = `
   SELECT r.id, r.pet_id, a.title, a.provider_name, a.provider_contact, a.location, a.notes,
          a.starts_at_utc, a.ends_at_utc, a.time_zone, a.status, a.cancel_reason,
          a.outcome_recorded_at, r.provenance, r.version,
          r.created_at, r.updated_at
   FROM care_records r
-  JOIN appointments a ON a.owner_id = r.owner_id AND a.record_id = r.id
+  JOIN appointments a ON a.owner_id = r.owner_id AND a.record_id = r.id`;
+
+const SELECT_APPOINTMENT = `${APPOINTMENT_FROM}
   WHERE r.owner_id = ? AND r.id = ?`;
 
 function toAppointment(row: AppointmentRow): Appointment {
@@ -276,6 +278,23 @@ async function listAppointments(
     })),
     nextCursor: rows.length > query.limit ? page[page.length - 1].id : null,
   };
+}
+
+/**
+ * The owner's visits with these IDs, in any status and of any pet, as `appointments.get` returns
+ * them, keyed by ID (MR-03-AP: the health timeline's page). IDs that name no visit are left out.
+ */
+export async function readAppointments(
+  c: SqlConnection,
+  ownerId: string,
+  ids: string[],
+): Promise<Map<string, Appointment>> {
+  if (ids.length === 0) return new Map();
+  const rows = await c.all<AppointmentRow>(
+    `${APPOINTMENT_FROM} WHERE r.owner_id = ? AND r.id IN (${ids.map(() => '?').join(', ')})`,
+    [ownerId, ...ids],
+  );
+  return new Map(rows.map((row) => [row.id, toAppointment(row)]));
 }
 
 async function readAppointment(c: SqlConnection, ownerId: string, id: string) {

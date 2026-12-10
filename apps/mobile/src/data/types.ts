@@ -427,12 +427,14 @@ export interface CareDuePage {
 }
 
 /** MR-03: the record kinds on the health timeline (appointments join in `MR-03-AP`). */
-export type TimelineKind = 'MEDICAL' | 'VACCINE' | 'PRESCRIPTION';
+export type TimelineKind = 'MEDICAL' | 'VACCINE' | 'PRESCRIPTION' | 'APPOINTMENT';
 
 /**
  * One care record on a pet's health timeline. `kind` + `id` are its identity and its link: open it
- * with `medical.get`, `vaccines.get` or `prescriptions.get`. `date` is the record's date (date
- * only; no time is invented). `record` is exactly what that `get` returns, status included.
+ * with `medical.get`, `vaccines.get`, `prescriptions.get` or `appointments.get`. `date` is the
+ * record's date (date only; no time is invented). `record` is exactly what that `get` returns,
+ * status included. Visits are listed once Completed only (MR-03-AP); `date` is the visit's local
+ * start date and its start time is in `record`.
  */
 export type TimelineEntry =
   | {
@@ -451,6 +453,14 @@ export type TimelineEntry =
       date: string;
       title: string;
       record: Prescription;
+    }
+  | {
+      kind: 'APPOINTMENT';
+      id: string;
+      petId: string;
+      date: string;
+      title: string;
+      record: Appointment;
     };
 
 export interface TimelineQuery {
