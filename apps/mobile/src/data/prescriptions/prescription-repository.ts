@@ -10,6 +10,7 @@ import {
   normalizeMedicationName,
   normalizePrescriberName,
   prescriptionLifecycle,
+  resolveLocalTime,
   type FieldErrors,
   type ScheduleMode,
 } from '@pawcare/core';
@@ -35,6 +36,7 @@ import type {
   UpdatePrescriptionInput,
   VoidPrescriptionInput,
 } from '../types';
+import { scheduledInstantsBetween, type DoseSchedule } from '../reminders/dose-generator';
 import { readEligiblePrescriptions } from './eligibility';
 import {
   parseCreatePrescriptionInput,
@@ -49,6 +51,8 @@ const VOIDED_MESSAGE = "This prescription was voided and can't be changed.";
 const START_AFTER_END = "The start date can't be after the end date.";
 const LOGGED_BEFORE = 'A dose was already logged before this date. Choose an earlier start date.';
 const LOGGED_AFTER = 'A dose was already logged after this date. Choose a later end date.';
+const STOPPED_BEFORE =
+  'The treatment was stopped before this date. Choose an earlier start date, or undo the stop.';
 
 export interface PrescriptionRepository {
   /** Records an owner-entered prescription and its daily times in one write. */
@@ -283,6 +287,8 @@ export function mergePrescriptionUpdate(
   if (next.endsOn !== current.endsOn) fields.push('endsOn');
   if (next.scheduleMode !== current.scheduleMode) fields.push('scheduleMode');
   if (next.dailyTimes.join() !== current.dailyTimes.join()) fields.push('dailyTimes');
+  // `stoppedAt: null` undoes a Stop; on a prescription that isn't stopped it is no change.
+  if (dto.stoppedAt === null && current.stoppedAt !== null) fields.push('stoppedAt');
   return { next, fields, scheduleChanged: fields.some((f) => SCHEDULE_FIELDS.includes(f)) };
 }
 
@@ -309,6 +315,40 @@ async function readLoggedDoseDates(
     first: localDate(timeZone, new Date(row.first)),
     last: localDate(timeZone, new Date(row.last)),
   };
+}
+
+/**
+ * VC-02-EDIT: undoing a Stop brings back the doses it cancelled. For each instant `schedule` has in
+ * `[stoppedAt, now]` with no valid dose, the unlogged, cancelled row of this prescription at that
+ * instant with the highest `schedule_version` is valid again. Nothing is inserted: past doses are
+ * never invented (5 Dec 2026), and the reminder pass never touches rows at or before now.
+ */
+async function restoreStoppedDoses(
+  c: SqlConnection,
+  ownerId: string,
+  prescriptionId: string,
+  schedule: DoseSchedule,
+  stoppedAt: string,
+  now: string,
+): Promise<void> {
+  for (const instant of scheduledInstantsBetween(schedule, stoppedAt, now)) {
+    await c.run(
+      `UPDATE dose_occurrences SET invalidated_at = NULL
+        WHERE id = (
+          SELECT d.id FROM dose_occurrences d
+           WHERE d.owner_id = ? AND d.prescription_id = ? AND d.scheduled_at_utc = ?
+             AND d.invalidated_at IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM dose_logs l
+                              WHERE l.owner_id = d.owner_id AND l.dose_occurrence_id = d.id)
+             AND NOT EXISTS (SELECT 1 FROM dose_occurrences v
+                              WHERE v.owner_id = d.owner_id AND v.prescription_id = d.prescription_id
+                                AND v.scheduled_at_utc = d.scheduled_at_utc
+                                AND v.invalidated_at IS NULL)
+           ORDER BY d.schedule_version DESC
+           LIMIT 1)`,
+      [ownerId, prescriptionId, instant],
+    );
+  }
 }
 
 /** The owner's prescriptions with these IDs (any status), by ID; for the timeline (MR-03). */
@@ -611,6 +651,15 @@ export function createPrescriptionRepository(
           ) {
             errors.endsOn = [LOGGED_AFTER];
           }
+          // A prescription that stays stopped keeps its start (00:00 in its zone) before the stop.
+          const staysStopped = current.stoppedAt !== null && !fields.includes('stoppedAt');
+          if (
+            staysStopped &&
+            fields.includes('startsOn') &&
+            resolveLocalTime(next.startsOn, '00:00', row.time_zone).instant > current.stoppedAt!
+          ) {
+            errors.startsOn = [...(errors.startsOn ?? []), STOPPED_BEFORE];
+          }
           if (Object.keys(errors).length > 0) throw validationFailed(errors);
 
           if (fields.includes('startsOn')) {
@@ -633,7 +682,7 @@ export function createPrescriptionRepository(
           await c.run(
             `UPDATE prescriptions SET medication_name = ?, dose_instructions = ?,
                prescriber_name = ?, starts_on = ?, ends_on = ?, schedule_mode = ?,
-               schedule_version = schedule_version + ?
+               stopped_at = ?, schedule_version = schedule_version + ?
               WHERE owner_id = ? AND record_id = ?`,
             [
               next.medicationName,
@@ -642,6 +691,7 @@ export function createPrescriptionRepository(
               next.startsOn,
               next.endsOn,
               next.scheduleMode,
+              staysStopped ? current.stoppedAt : null,
               scheduleChanged ? 1 : 0,
               ownerId,
               row.id,
@@ -662,6 +712,16 @@ export function createPrescriptionRepository(
                 [deps.newId(), ownerId, row.id, `${time}:00`],
               );
             }
+          }
+          if (fields.includes('stoppedAt') && next.scheduleMode === 'FIXED_DAILY') {
+            await restoreStoppedDoses(
+              c,
+              ownerId,
+              row.id,
+              { timeZone: row.time_zone, ...next },
+              current.stoppedAt!,
+              at,
+            );
           }
           await recordChange(c, deps, {
             ownerId,
