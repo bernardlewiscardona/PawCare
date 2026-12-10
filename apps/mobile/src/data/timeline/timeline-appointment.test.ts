@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { ErrorCode } from '@pawcare/core';
 import { createAppointmentRepository } from '../appointments/appointment-repository';
 import { seedAppointment } from '../appointments/appointment-test-setup';
+import { DataError } from '../errors';
 import type { SqlValue } from '../sql';
 import { openReadyTestData } from '../testing/test-data';
-import type { AppointmentStatus, TimelineQuery } from '../types';
+import type { AppointmentStatus, TimelineEntry, TimelineQuery } from '../types';
 import { createTimelineRepository, type TimelineRepository } from './timeline-repository';
 
 // 10:00 on 7 Dec in Manila (the owner's zone).
@@ -41,8 +43,39 @@ async function setup() {
   const list = (query: Partial<TimelineQuery> = {}) => at(NOW).list({ petId: pet.id, ...query });
   const titles = async (query: Partial<TimelineQuery> = {}) =>
     (await list(query)).data.map((e) => e.title);
-  return { ...data, pet, visit, addMedical, sql, at, list, titles };
+  /** Every entry, walking the pages with `limit`. */
+  const walk = async (limit: number) => {
+    const all: TimelineEntry[] = [];
+    let cursor: string | undefined;
+    // Capped, so a cursor that never advances fails instead of looping.
+    for (let pages = 0; pages < 50; pages += 1) {
+      const page = await list({ limit, cursor });
+      expect(page.data.length).toBeLessThanOrEqual(limit);
+      all.push(...page.data);
+      if (page.nextCursor === null) return all;
+      cursor = page.nextCursor;
+    }
+    throw new Error('the pages never ended');
+  };
+  return { ...data, pet, visit, addMedical, sql, at, list, titles, walk };
 }
+
+/**
+ * Two visits and two date-only notes on 5 Dec, one note on 6 Dec. The notes are entered after
+ * the visits, so their IDs are newer: ordering by date and ID alone would put them first.
+ */
+async function sameDay() {
+  const t = await setup();
+  const morning = await t.visit('Morning visit', '2026-12-05T01:00:00.000Z'); // 09:00 Manila
+  const afternoon = await t.visit('Afternoon visit', '2026-12-05T07:00:00.000Z'); // 15:00
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  await t.addMedical('Note A', '2026-12-05');
+  await t.addMedical('Note B', '2026-12-05');
+  await t.addMedical('Later day', '2026-12-06');
+  return { ...t, morning, afternoon };
+}
+
+const ORDER = ['Later day', 'Afternoon visit', 'Morning visit', 'Note B', 'Note A'];
 
 describe('timeline.list — Completed visits (MR-03-AP)', () => {
   it('lists a Completed visit once with the visit as its record', async () => {
@@ -165,5 +198,69 @@ describe('timeline.list — Completed visits (MR-03-AP)', () => {
 
     await t.list();
     expect(await count()).toEqual(before);
+  });
+});
+
+describe('timeline.list — order and paging with visits (MR-03-AP)', () => {
+  it('orders visits before date-only entries of their date, latest start first', async () => {
+    const t = await sameDay();
+    expect(await t.titles()).toEqual(ORDER);
+  });
+
+  it('orders visits in different zones by their real start', async () => {
+    const t = await setup();
+    // Entered LA first, so ID order alone would put Manila first.
+    await t.visit('LA 08:00', '2026-12-05T16:00:00.000Z', { timeZone: 'America/Los_Angeles' });
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await t.visit('Manila 09:00', '2026-12-05T01:00:00.000Z', { timeZone: 'Asia/Manila' });
+
+    expect((await t.list()).data.map((e) => e.date)).toEqual(['2026-12-05', '2026-12-05']);
+    expect(await t.titles({ kind: 'APPOINTMENT' })).toEqual(['LA 08:00', 'Manila 09:00']);
+  });
+
+  it('walks every page once, in order', async () => {
+    const t = await sameDay();
+    expect((await t.walk(1)).map((e) => e.title)).toEqual(ORDER);
+    expect((await t.walk(2)).map((e) => e.title)).toEqual(ORDER);
+  });
+
+  it('accepts any visit of this pet as a cursor', async () => {
+    const t = await sameDay();
+    // 12:00 in Manila: between the two visits.
+    const missed = await t.visit('Missed visit', '2026-12-05T04:00:00.000Z', { status: 'MISSED' });
+
+    expect(await t.titles({ cursor: missed })).toEqual(['Morning visit', 'Note B', 'Note A']);
+    expect(await t.titles({ kind: 'MEDICAL', cursor: t.afternoon })).toEqual(['Note B', 'Note A']);
+  });
+
+  it("a visit completed after page 1 doesn't shift page 2", async () => {
+    const t = await sameDay();
+    // 18:00 on 6 Dec in Manila, still Planned.
+    const late = await t.visit('Late visit', '2026-12-06T10:00:00.000Z', { status: 'PLANNED' });
+
+    const first = await t.list({ limit: 2 });
+    expect(first.data.map((e) => e.title)).toEqual(['Later day', 'Afternoon visit']);
+
+    await t.sql(
+      `UPDATE appointments SET status = 'COMPLETED', outcome_recorded_at = ?, outcome_actor_id = ?
+       WHERE record_id = ?`,
+      [NOW, t.ownerId, late],
+    );
+    const second = await t.list({ limit: 2, cursor: first.nextCursor! });
+    expect(second.data.map((e) => e.title)).toEqual(['Morning visit', 'Note B']);
+  });
+
+  it("refuses another pet's visit as a cursor", async () => {
+    const t = await setup();
+    const other = await t.pets.create({ name: 'Bao', species: 'DOG' });
+    const theirs = await t.visit('Bao’s check', '2026-12-05T01:00:00.000Z', { petId: other.id });
+
+    const error = await t.list({ cursor: theirs }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(DataError);
+    expect((error as DataError).code).toBe(ErrorCode.VALIDATION_FAILED);
+    expect((error as DataError).details).toMatchObject({ fields: { cursor: expect.any(Array) } });
   });
 });

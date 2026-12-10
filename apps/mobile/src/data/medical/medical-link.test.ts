@@ -58,7 +58,11 @@ describe('medical events linked to a completed visit', () => {
     expect(await medical.get(event.id)).toEqual(event);
     expect((await medical.listForPet(pet.id)).data).toEqual([event]);
     const entries = (await timeline.list({ petId: pet.id })).data;
-    expect(entries).toMatchObject([{ kind: 'MEDICAL', record: { id: event.id, appointmentId } }]);
+    // The visit is its own entry (MR-03-AP), listed before the date-only event of its date.
+    expect(entries).toMatchObject([
+      { kind: 'APPOINTMENT', id: appointmentId },
+      { kind: 'MEDICAL', record: { id: event.id, appointmentId } },
+    ]);
     const log = await db.read((c) =>
       c.get<{ fields: string }>(
         "SELECT fields FROM change_log WHERE action = 'medical_event.created' AND entity_id = ?",
