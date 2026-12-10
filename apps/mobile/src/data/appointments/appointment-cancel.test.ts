@@ -142,6 +142,45 @@ describe('appointments: cancel', () => {
     expect(await cancelLogs(id)).toEqual([]);
   });
 
+  it('refuses when an edit lands between its read and its write', async () => {
+    const { appointments, valid, cancelLogs } = await setup();
+    const future = await appointments.create(valid);
+    // One job at a time: the update's read, the cancel's read, the update's write, the cancel's.
+    const [updated, canceled] = await Promise.allSettled([
+      appointments.update({ id: future.id, version: 1, notes: 'Bring the card' }),
+      appointments.cancel({ id: future.id, version: 1 }),
+    ]);
+    expect(updated.status).toBe('fulfilled');
+    expect(canceled.status).toBe('rejected');
+    const e = (canceled as PromiseRejectedResult).reason as DataError;
+    expect(e.code).toBe(ErrorCode.CONFLICT);
+    expect(e.message).toBe(STALE);
+    expect(currentOf(e)).toMatchObject({ version: 2, notes: 'Bring the card' });
+    expect(await cancelLogs(future.id)).toEqual([]);
+  });
+
+  it('refuses when an outcome lands between its read and its write', async () => {
+    const { appointments, db, ownerId, seedPast, cancelLogs } = await setup();
+    const id = await seedPast();
+    const [canceled] = await Promise.allSettled([
+      appointments.cancel({ id, version: 1 }),
+      db.write(['care_records', 'appointments'], async (c) => {
+        await c.run('UPDATE care_records SET version = version + 1 WHERE id = ?', [id]);
+        await c.run(
+          `UPDATE appointments SET status = 'COMPLETED', outcome_recorded_at = ?, outcome_actor_id = ?
+            WHERE record_id = ?`,
+          [NOW.toISOString(), ownerId, id],
+        );
+      }),
+    ]);
+    expect(canceled.status).toBe('rejected');
+    const e = (canceled as PromiseRejectedResult).reason as DataError;
+    expect(e.code).toBe(ErrorCode.CONFLICT);
+    expect(e.message).toBe("This visit is already marked Completed, so it can't be canceled.");
+    expect(currentOf(e).status).toBe('COMPLETED');
+    expect(await cancelLogs(id)).toEqual([]);
+  });
+
   it('refuses a stale version', async () => {
     const { appointments, valid } = await setup();
     const future = await appointments.create(valid);
