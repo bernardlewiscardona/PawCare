@@ -295,6 +295,36 @@ export interface StopPrescriptionInput {
   at?: StopTimeInput;
 }
 
+/**
+ * VC-02-EDIT: corrects a prescription that isn't voided (any lifecycle). A field not sent keeps its
+ * value; `null` clears `prescriberName` or `endsOn`, and `stoppedAt: null` undoes a Stop.
+ * `dailyTimes` replaces the whole set; switching to As needed or Manual clears the times.
+ */
+export interface UpdatePrescriptionInput {
+  id: string;
+  /** The version you last read; a stale one is `CONFLICT`. */
+  version: number;
+  medicationName?: string;
+  doseInstructions?: string;
+  prescriberName?: string | null;
+  startsOn?: string;
+  endsOn?: string | null;
+  scheduleMode?: ScheduleMode;
+  /** `HH:MM` local times. */
+  dailyTimes?: string[];
+  /** Only `null`: undoes a Stop and brings back the doses it cancelled. */
+  stoppedAt?: null;
+  /** Set after the owner confirms a new start date before the pet's birth date. */
+  confirmBeforeBirth?: boolean;
+}
+
+/** VC-02-EDIT: voids a prescription; the reason (1–500 characters) is kept with it. */
+export interface VoidPrescriptionInput {
+  id: string;
+  version: number;
+  reason: string;
+}
+
 export interface PrescriptionPage {
   data: Prescription[];
   nextCursor: string | null;

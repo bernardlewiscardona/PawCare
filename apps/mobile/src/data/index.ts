@@ -30,6 +30,8 @@ export type {
   CreatePrescriptionInput,
   PrescriptionPage,
   StopPrescriptionInput,
+  UpdatePrescriptionInput,
+  VoidPrescriptionInput,
   Dose,
   DoseLog,
   DosePage,
