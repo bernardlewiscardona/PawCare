@@ -426,7 +426,7 @@ export interface CareDuePage {
   nextCursor: string | null;
 }
 
-/** MR-03: the record kinds on the health timeline (appointments join in `MR-03-AP`). */
+/** MR-03: the record kinds on the health timeline; `APPOINTMENT` (Completed visits) from `MR-03-AP`. */
 export type TimelineKind = 'MEDICAL' | 'VACCINE' | 'PRESCRIPTION' | 'APPOINTMENT';
 
 /**
