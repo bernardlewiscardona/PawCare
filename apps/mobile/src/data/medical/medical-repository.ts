@@ -40,7 +40,12 @@ import {
 } from './medical-input';
 
 export interface MedicalRepository {
-  /** Records an owner-entered medical event: parent, subtype and change log in one write. */
+  /**
+   * Records an owner-entered medical event: parent, subtype and change log in one write. An
+   * optional `appointmentId` (AP-05) links it to a Completed visit of the same pet, any event type;
+   * after the pet check, an unknown or another owner's visit is `NOT_FOUND`, another pet's or one
+   * not Completed is `VALIDATION_FAILED` on `appointmentId`. The link can't change later.
+   */
   create(input: CreateMedicalEventInput): Promise<MedicalEvent>;
   /**
    * Corrects an ACTIVE event (MR-04). A field not sent keeps its value; `null` clears notes or
@@ -81,11 +86,13 @@ interface MedicalRow {
   title: string;
   notes: string | null;
   provider_name: string | null;
+  appointment_id: string | null;
 }
 
 const SELECT_MEDICAL = `
   SELECT r.id, r.pet_id, r.occurrence_date, r.status, r.provenance, r.void_reason, r.voided_at,
-         r.version, r.created_at, r.updated_at, m.event_type, m.title, m.notes, m.provider_name
+         r.version, r.created_at, r.updated_at, m.event_type, m.title, m.notes, m.provider_name,
+         m.appointment_id
   FROM care_records r
   JOIN medical_events m ON m.owner_id = r.owner_id AND m.record_id = r.id`;
 
@@ -98,6 +105,7 @@ function toMedicalEvent(row: MedicalRow): MedicalEvent {
     occurrenceDate: row.occurrence_date,
     notes: row.notes,
     providerName: row.provider_name,
+    appointmentId: row.appointment_id,
     status: row.status,
     provenance: row.provenance,
     voidReason: row.void_reason,
@@ -111,6 +119,28 @@ function toMedicalEvent(row: MedicalRow): MedicalEvent {
 const CONFLICT_MESSAGE =
   'This medical event was changed elsewhere. Review the latest version and try again.';
 const VOIDED_MESSAGE = "This medical event was voided and can't be changed.";
+const BAD_LINK = 'Choose a completed visit for this pet.';
+
+/**
+ * AP-05: a link must name a Completed visit of the same pet. An unknown, malformed or another
+ * owner's visit is `NOT_FOUND`, so nothing about it leaks.
+ */
+async function checkVisitLink(
+  c: SqlConnection,
+  ownerId: string,
+  petId: string,
+  appointmentId: string,
+): Promise<void> {
+  if (!UUID.test(appointmentId)) throw notFound();
+  const visit = await c.get<{ pet_id: string; status: string }>(
+    'SELECT pet_id, status FROM appointments WHERE owner_id = ? AND record_id = ?',
+    [ownerId, appointmentId],
+  );
+  if (!visit) throw notFound();
+  if (visit.pet_id !== petId || visit.status !== 'COMPLETED') {
+    throw validationFailed({ appointmentId: [BAD_LINK] });
+  }
+}
 
 interface MedicalFields {
   title: string;
@@ -259,6 +289,8 @@ export function createMedicalRepository(
       return db.write(['care_records', 'medical_events', 'change_log'], async (c) => {
         const pet = await readActivePet(c, ownerId, dto.petId);
         if (!pet) throw notFound();
+        const appointmentId = dto.appointmentId ?? null;
+        if (appointmentId !== null) await checkVisitLink(c, ownerId, pet.id, appointmentId);
         const input = normalizeMedical(dto, await ownerToday(c, ownerId, deps));
         // Field errors come first; the warning only appears once every field is valid.
         const warning = beforeBirthWarning(pet, input.occurrenceDate);
@@ -277,9 +309,18 @@ export function createMedicalRepository(
           at,
         });
         await c.run(
-          `INSERT INTO medical_events (record_id, owner_id, pet_id, event_type, title, notes, provider_name)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [id, ownerId, pet.id, dto.eventType, input.title, input.notes, input.providerName],
+          `INSERT INTO medical_events (record_id, owner_id, pet_id, event_type, title, notes, provider_name, appointment_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            ownerId,
+            pet.id,
+            dto.eventType,
+            input.title,
+            input.notes,
+            input.providerName,
+            appointmentId,
+          ],
         );
         await recordChange(c, deps, {
           ownerId,
@@ -294,6 +335,7 @@ export function createMedicalRepository(
             'occurrenceDate',
             ...(input.notes === null ? [] : ['notes']),
             ...(input.providerName === null ? [] : ['providerName']),
+            ...(appointmentId === null ? [] : ['appointmentId']),
           ],
         });
         const row = await c.get<MedicalRow>(`${SELECT_MEDICAL} WHERE r.owner_id = ? AND r.id = ?`, [

@@ -21,7 +21,8 @@ const ALLOWED = [
 export function parseCreateMedicalEventInput(input: unknown): CreateMedicalEventInput {
   const record = asRecord(input);
   const errors: FieldErrors = {};
-  rejectUnknown(record, ALLOWED, errors);
+  // `appointmentId` is set once, at creation (AP-05); `update` refuses it.
+  rejectUnknown(record, [...ALLOWED, 'appointmentId'], errors);
 
   for (const field of ['petId', 'title', 'occurrenceDate']) {
     if (record[field] === undefined) errors[field] = [REQUIRED];
@@ -35,6 +36,9 @@ export function parseCreateMedicalEventInput(input: unknown): CreateMedicalEvent
   }
   if (record.confirmBeforeBirth !== undefined && typeof record.confirmBeforeBirth !== 'boolean') {
     errors.confirmBeforeBirth = [INVALID];
+  }
+  if (record.appointmentId !== undefined && typeof record.appointmentId !== 'string') {
+    errors.appointmentId = [INVALID];
   }
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as CreateMedicalEventInput;
