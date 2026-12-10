@@ -208,8 +208,8 @@ function mergeVaccinationUpdate(
     field: string,
     sent: string | null | undefined,
     was: string | null,
-    rule: (value: string) => string | { error: string },
-  ) => (sent === undefined ? was : sent === null ? null : take<string>(field, rule(sent)));
+    rule: (value: string) => string | null | { error: string },
+  ) => (sent === undefined ? was : sent === null ? null : take<string | null>(field, rule(sent)));
 
   const currentDue = current.nextDue?.dueOn ?? null;
   const administeredOn =
