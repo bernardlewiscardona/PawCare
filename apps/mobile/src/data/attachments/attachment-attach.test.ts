@@ -192,6 +192,20 @@ describe('attachments: attach', () => {
     expect(await t.db.read((c) => c.all('SELECT id FROM file_assets'))).toEqual([]);
   });
 
+  it('makes one files key when the first files are attached together', async () => {
+    const t = await attachmentSetup();
+    t.files.slowKeys(5);
+    const files = await Promise.all([
+      t.attach(t.medical.id, 'a.pdf', PDF),
+      t.attach(t.vaccine.id, 'b.pdf', PDF),
+      t.attach(t.prescription.id, 'c.pdf', PDF),
+    ]);
+    for (const file of files) {
+      expect(file?.state).toBe('READY');
+      expect((await t.attachments.open(file!.id)).mimeType).toBe('application/pdf');
+    }
+  });
+
   it('discards the picker copy once the file is taken in', async () => {
     const t = await attachmentSetup();
     const uri = t.source('Lab.pdf', PDF);

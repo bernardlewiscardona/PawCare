@@ -243,14 +243,24 @@ export function createAttachmentRepository(
     return db.read((c) => c.get<Row>(`${SELECT_ROW} AND a.id = ?`, [ownerId, id]));
   }
 
-  async function filesKey(): Promise<Uint8Array> {
-    let hex = await files.keys.get(FILES_KEY_NAME);
-    if (hex === null) {
-      hex = toHex(files.randomBytes(32));
-      await files.keys.set(FILES_KEY_NAME, hex);
-    }
-    if (!KEY_PATTERN.test(hex)) throw new Error('Malformed files key');
-    return hexToBytes(hex);
+  // One lookup or creation of the files key at a time: two first attaches started together would
+  // otherwise each make a key, and the file sealed with the overwritten one could never be opened.
+  let keyInFlight: Promise<Uint8Array> | undefined;
+
+  function filesKey(): Promise<Uint8Array> {
+    keyInFlight ??= (async () => {
+      let hex = await files.keys.get(FILES_KEY_NAME);
+      if (hex === null) {
+        hex = toHex(files.randomBytes(32));
+        await files.keys.set(FILES_KEY_NAME, hex);
+      }
+      if (!KEY_PATTERN.test(hex)) throw new Error('Malformed files key');
+      return hexToBytes(hex);
+    })().catch((error: unknown) => {
+      keyInFlight = undefined;
+      throw error;
+    });
+    return keyInFlight;
   }
 
   /**
@@ -361,6 +371,11 @@ export function createAttachmentRepository(
         return null;
       }
       const result = check.finish();
+      // Removed while being checked: the finished file is never kept.
+      if (!(await stillWanted(job))) {
+        await files.deletePart(job.storageKey);
+        return null;
+      }
       if (result.ok) {
         await files.commitPart(job.storageKey);
         await setState(job, 'CLEAN', { mimeType: result.mimeType });
@@ -444,6 +459,7 @@ export function createAttachmentRepository(
             'size_bytes',
             'purpose',
             'scan_status',
+            ...(sizeRejected ? ['reject_reason'] : []),
           ],
         });
         await recordChange(c, deps, {
@@ -517,7 +533,15 @@ export function createAttachmentRepository(
           entityId: current.file_asset_id,
           entityVersion: version,
           action: 'file_asset.retried',
-          fields: ['scan_status', 'version'],
+          // Every column the update sets, so the change log can serve as the outbox (AUTH-01).
+          fields: [
+            'scan_status',
+            'reject_reason',
+            'mime_type',
+            'size_bytes',
+            ...(name !== undefined ? ['original_name'] : []),
+            'version',
+          ],
         });
         return current;
       });
@@ -564,11 +588,20 @@ export function createAttachmentRepository(
       if (row.scan_status !== 'CLEAN' || row.mime_type === null) {
         throw conflict(NOT_READY_MESSAGE, toAttachment(row));
       }
-      // Never creates a key: a new one couldn't open anything stored.
-      const hex = await files.keys.get(FILES_KEY_NAME);
-      if (hex === null || !KEY_PATTERN.test(hex)) throw unreadable();
-      const stored = await files.openStored(row.storage_key);
-      if (!stored) throw unreadable();
+      // Never creates a key: a new one couldn't open anything stored. A platform error (the
+      // keystore invalidated, a file it can't read) is unreadable too, and its message, which can
+      // hold a path, never reaches the screen or the log.
+      let hex: string | null;
+      let stored: ByteReader | null;
+      try {
+        hex = await files.keys.get(FILES_KEY_NAME);
+        stored =
+          hex !== null && KEY_PATTERN.test(hex) ? await files.openStored(row.storage_key) : null;
+      } catch (error) {
+        logFailure('open', error);
+        throw unreadable();
+      }
+      if (hex === null || !stored) throw unreadable();
       const key = hexToBytes(hex);
       async function* decrypted(source: ByteReader): AsyncGenerator<Uint8Array> {
         const header = await readChunk(source, HEADER_BYTES);

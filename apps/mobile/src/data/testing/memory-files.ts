@@ -17,6 +17,8 @@ export interface MemoryFiles extends AttachmentFiles {
   parts(): string[];
   viewCopies(): Map<string, Uint8Array>;
   keyStore(): Map<string, string>;
+  /** Makes each key-store call take `ms`, like the real secure store. */
+  slowKeys(ms: number): void;
 }
 
 function concat(parts: Uint8Array[]): Uint8Array {
@@ -52,6 +54,8 @@ export function createMemoryFiles(): MemoryFiles {
   const views = new Map<string, Uint8Array>();
   const keys = new Map<string, string>();
   let writeBudget: number | null = null;
+  let keyDelay = 0;
+  const pause = () => new Promise((r) => setTimeout(r, keyDelay));
   let viewCount = 0;
 
   return {
@@ -66,6 +70,9 @@ export function createMemoryFiles(): MemoryFiles {
     parts: () => [...parts.keys()],
     viewCopies: () => views,
     keyStore: () => keys,
+    slowKeys: (ms) => {
+      keyDelay = ms;
+    },
 
     async sourceSize(uri) {
       const bytes = sources.get(uri);
@@ -125,8 +132,14 @@ export function createMemoryFiles(): MemoryFiles {
       views.clear();
     },
     keys: {
-      get: async (name) => keys.get(name) ?? null,
-      set: async (name, value) => void keys.set(name, value),
+      get: async (name) => {
+        await pause();
+        return keys.get(name) ?? null;
+      },
+      set: async (name, value) => {
+        await pause();
+        keys.set(name, value);
+      },
     },
     randomBytes: (n) => crypto.getRandomValues(new Uint8Array(n)),
   };

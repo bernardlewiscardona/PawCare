@@ -80,6 +80,40 @@ describe('attachments: open', () => {
     expect(t.files.viewCopies().size).toBe(0);
   });
 
+  it('refuses a file while it is being checked', async () => {
+    const t = await attachmentSetup();
+    let id: string | undefined;
+    let whileChecking: Promise<unknown> | undefined;
+    // Right after the CHECKING write commits, try to open the file before the pipeline goes on.
+    const off = t.db.subscribe((tables) => {
+      if (id && !whileChecking && tables.has('file_assets')) {
+        whileChecking = rejection(t.attachments.open(id));
+      }
+    });
+    const file = await t.attachments.attach(
+      {
+        recordId: t.medical.id,
+        name: 'Lab.pdf',
+        sourceUri: t.source('Lab.pdf', pdfOfSize(3 * CHUNK_BYTES)),
+      },
+      {
+        onProgress: () => {
+          void t.attachments.listForRecord(t.medical.id).then(([f]) => {
+            id ??= f?.id;
+          });
+        },
+      },
+    );
+    off();
+    const e = (await whileChecking) as Awaited<ReturnType<typeof rejection>>;
+    expect([
+      e.code,
+      e.message,
+      (e.details as { current: { state: string } }).current.state,
+    ]).toEqual(['CONFLICT', NOT_READY, 'CHECKING']);
+    expect(file?.state).toBe('READY');
+  });
+
   it('refuses unknown and removed files', async () => {
     const t = await attachmentSetup();
     const file = (await t.attach(t.medical.id, 'Lab.pdf', PDF))!;
@@ -117,6 +151,37 @@ describe('attachments: open', () => {
     expect(t.files.viewCopies().size).toBe(0);
     // Opening never makes a new key: that would hide the loss of the old one.
     if (_ === 'a missing key') expect(t.files.keyStore().has(FILES_KEY_NAME)).toBe(false);
+  });
+});
+
+describe('attachments: open when the platform fails', () => {
+  it('reports a key store or file that throws as unreadable', async () => {
+    const t = await attachmentSetup();
+    const file = (await t.attach(t.medical.id, 'Lab.pdf', PDF))!;
+    const { keys, openStored } = t.files;
+    t.files.keys = {
+      ...keys,
+      get: async () => {
+        throw new Error('/data/user/0/app/keystore invalidated');
+      },
+    };
+    let e = await rejection(t.attachments.open(file.id));
+    expect([e.code, e.message]).toEqual(['FILE_UNREADABLE', UNREADABLE]);
+    t.files.keys = keys;
+    t.files.openStored = async () => {
+      throw new Error('/data/user/0/app/files/attachments/x.pcf: EACCES');
+    };
+    e = await rejection(t.attachments.open(file.id));
+    expect([e.code, e.message]).toEqual(['FILE_UNREADABLE', UNREADABLE]);
+    t.files.openStored = openStored;
+  });
+
+  it('opens a file that is an exact number of chunks', async () => {
+    const t = await attachmentSetup();
+    const bytes2 = pdfOfSize(2 * CHUNK_BYTES);
+    const file = (await t.attach(t.medical.id, 'Two.pdf', bytes2))!;
+    const opened = await t.attachments.open(file.id);
+    expect(t.files.viewCopies().get(opened.uri)).toEqual(bytes2);
   });
 });
 

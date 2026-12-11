@@ -12,12 +12,23 @@ const bytes = (...parts: (number[] | string)[]): Uint8Array => {
   return Uint8Array.from(out);
 };
 
-const JPEG = bytes(
+// SOI, APP0 (JFIF), SOS with its header, entropy data with a stuffed FF 00, then EOI.
+const JPEG_HEAD = bytes(
   [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10],
   'JFIF',
   [0, 1, 1, 0, 0, 1, 0, 1, 0, 0],
-  [0xff, 0xd9],
+  [0xff, 0xda, 0x00, 0x08, 1, 1, 0, 0, 0x3f, 0],
+  [0x12, 0x34, 0xff, 0x00, 0x56],
 );
+const JPEG = bytes([...JPEG_HEAD], [0xff, 0xd9]);
+// An EXIF block (APP1) holding a whole thumbnail JPEG, with its own end marker.
+const WITH_THUMBNAIL = (rest: number[]) =>
+  bytes(
+    [0xff, 0xd8, 0xff, 0xe1, 0x00, 0x0a],
+    [0xff, 0xd8, 0x01, 0x02, 0x03, 0x04, 0xff, 0xd9],
+    [0xff, 0xda, 0x00, 0x08, 1, 1, 0, 0, 0x3f, 0, 0x12, 0x34],
+    rest,
+  );
 const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const IHDR = bytes(
   [0, 0, 0, 13],
@@ -59,8 +70,31 @@ describe('createFileCheck', () => {
     expect(byteByByte(file)).toEqual({ ok: true, mimeType });
   });
 
-  it('accepts a JPEG followed by zero padding', () => {
+  it('accepts a JPEG followed by zero padding or a camera trailer', () => {
     expect(check(JPEG, Uint8Array.of(0, 0, 0))).toEqual({ ok: true, mimeType: 'image/jpeg' });
+    // A motion photo's video and a Samsung trailer both follow the end marker.
+    const motion = bytes([...JPEG], [0, 0, 0, 0x18], 'ftypmp42', [0, 0, 0, 0]);
+    expect(check(motion)).toEqual({ ok: true, mimeType: 'image/jpeg' });
+    expect(byteByByte(motion)).toEqual({ ok: true, mimeType: 'image/jpeg' });
+    expect(check(bytes([...JPEG], 'SEFH', [1, 2, 3, 4]))).toEqual({
+      ok: true,
+      mimeType: 'image/jpeg',
+    });
+  });
+
+  it("doesn't take a thumbnail's end marker for the photo's", () => {
+    expect(check(WITH_THUMBNAIL([0xff, 0xd9]))).toEqual({ ok: true, mimeType: 'image/jpeg' });
+    expect(byteByByte(WITH_THUMBNAIL([0xff, 0xd9]))).toEqual({ ok: true, mimeType: 'image/jpeg' });
+    expect(check(WITH_THUMBNAIL([0x56, 0x78]))).toEqual({ ok: false, reason: 'DAMAGED' });
+  });
+
+  it('rejects a JPEG whose segments are broken', () => {
+    const DAMAGED = { ok: false, reason: 'DAMAGED' };
+    expect(check(bytes([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10], 'JF'))).toEqual(DAMAGED);
+    expect(check(bytes([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01, 0xff, 0xd9]))).toEqual(DAMAGED);
+    expect(check(bytes([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0, 0, 0x12, 0xff, 0xd9]))).toEqual(
+      DAMAGED,
+    );
   });
 
   it('finds markers split across chunks', () => {
@@ -69,6 +103,7 @@ describe('createFileCheck', () => {
       mimeType: 'application/pdf',
     });
     expect(check(...splitAt(JPEG, JPEG.length - 1))).toEqual({ ok: true, mimeType: 'image/jpeg' });
+    expect(check(...splitAt(JPEG, 5))).toEqual({ ok: true, mimeType: 'image/jpeg' });
     const iendType = PNG.length - IEND.length + 4 + 2; // between "IE" and "ND"
     expect(check(...splitAt(PNG, iendType))).toEqual({ ok: true, mimeType: 'image/png' });
   });
@@ -103,6 +138,10 @@ describe('normalizeAttachmentName', () => {
   const NAME_ERROR = { error: 'Enter a file name of 1 to 255 characters, without slashes.' };
 
   it('trims', () => expect(normalizeAttachmentName(' Lab.pdf ')).toBe('Lab.pdf'));
+  it('keeps names in any script', () => {
+    expect(normalizeAttachmentName('تحليل الدم.pdf')).toBe('تحليل الدم.pdf');
+    expect(normalizeAttachmentName('Bloodwork – Mochi.pdf')).toBe('Bloodwork – Mochi.pdf');
+  });
   it('allows 255 characters', () => {
     expect(normalizeAttachmentName('a'.repeat(255))).toBe('a'.repeat(255));
     expect(normalizeAttachmentName('🐾'.repeat(255))).toBe('🐾'.repeat(255));
@@ -115,6 +154,9 @@ describe('normalizeAttachmentName', () => {
     ['a backslash', 'a\\b.pdf'],
     ['a control character', 'a\u0007.pdf'],
     ['a delete character', 'a\u007f.pdf'],
+    ['a C1 control character', 'a\u0085.pdf'],
+    ['a right-to-left override', 'Lab\u202efdp.exe'],
+    ['a directional isolate', 'Lab\u2067x.pdf'],
     ['not a string', 42],
   ])('refuses %s', (_, name) => {
     expect(normalizeAttachmentName(name)).toEqual(NAME_ERROR);

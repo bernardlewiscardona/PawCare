@@ -13,10 +13,13 @@ export const bytes = (...parts: (number[] | string)[]): Uint8Array => {
   return Uint8Array.from(out);
 };
 
+// SOI, APP0 (JFIF), SOS with its header, entropy data with a stuffed FF 00, then EOI.
 export const JPEG = bytes(
   [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10],
   'JFIF',
   [0, 1, 1, 0, 0, 1, 0, 1, 0, 0],
+  [0xff, 0xda, 0x00, 0x08, 1, 1, 0, 0, 0x3f, 0],
+  [0x12, 0x34, 0xff, 0x00, 0x56],
   [0xff, 0xd9],
 );
 export const PNG = bytes(

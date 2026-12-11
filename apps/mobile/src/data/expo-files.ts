@@ -91,16 +91,22 @@ export function expoAttachmentFiles(): AttachmentFiles {
       const copy = new File(viewDir, `${randomName()}.${extension}`);
       copy.create();
       const handle = copy.open(FileMode.Truncate);
+      let complete = false;
       try {
         for await (const chunk of chunks) await handle.writeBytes(chunk);
-        handle.close();
-        return copy.uri;
-      } catch (error) {
-        // Never leave a partly decrypted copy behind.
-        handle.close();
-        deleteIfExists(copy);
-        throw error;
+        complete = true;
+      } finally {
+        try {
+          handle.close();
+        } catch {
+          complete = false;
+        } finally {
+          // Never leave a partly decrypted copy behind, even if closing failed.
+          if (!complete) deleteIfExists(copy);
+        }
       }
+      if (!complete) throw new Error('View copy not closed');
+      return copy.uri;
     },
     async deleteViewCopy(uri) {
       if (uri.startsWith(viewDir.uri) && !uri.includes('..')) deleteIfExists(new File(uri));
