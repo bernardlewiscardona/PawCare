@@ -125,3 +125,44 @@ export async function suppressPetReminders(
     );
   }
 }
+
+/**
+ * PF-04, the owner's "Turn reminders back on": every schedule of the pet that an archive turned
+ * off is on again as a new schedule version, and its suppressed reminders are canceled so the pass
+ * can plan their keys again: all of them for vaccines and prescriptions (a vaccine reminder that
+ * fell during the archive then arrives late if its due date is still ahead; a past dose gets
+ * nothing), only those still ahead for custom reminders (an old alert is never sent late). Returns
+ * how many schedules were turned on. A custom reminder the owner switched off stays off.
+ */
+export async function resumePetReminders(
+  c: SqlConnection,
+  ownerId: string,
+  petId: string,
+  at: string,
+): Promise<number> {
+  const schedules = await c.all<{ id: string; custom: number }>(
+    `SELECT s.id, s.custom_reminder_id IS NOT NULL AS custom FROM reminder_schedules s
+      WHERE s.owner_id = ? AND s.suppressed_by_archive = 1
+        AND (s.care_record_id IN (SELECT id FROM care_records WHERE owner_id = ? AND pet_id = ?)
+          OR s.custom_reminder_id IN
+             (SELECT id FROM custom_reminders WHERE owner_id = ? AND pet_id = ?))
+      ORDER BY s.id`,
+    [ownerId, ownerId, petId, ownerId, petId],
+  );
+  for (const schedule of schedules) {
+    await c.run(
+      `UPDATE reminder_schedules
+          SET suppressed_by_archive = 0, schedule_version = schedule_version + 1,
+              version = version + 1, updated_at = ?
+        WHERE owner_id = ? AND id = ?`,
+      [at, ownerId, schedule.id],
+    );
+    await c.run(
+      `UPDATE reminder_occurrences SET state = 'CANCELED', updated_at = ?
+        WHERE owner_id = ? AND schedule_id = ? AND state = 'SUPPRESSED'
+          AND (? = 0 OR trigger_at_utc > ?)`,
+      [at, ownerId, schedule.id, schedule.custom, at],
+    );
+  }
+  return schedules.length;
+}

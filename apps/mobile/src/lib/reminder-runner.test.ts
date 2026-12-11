@@ -194,6 +194,15 @@ describe('reminder runner', () => {
     expect(runs(s.calls)).toBe(2);
   });
 
+  it('runs for a write declaring pets with reminder schedules (PF-04 resume)', async () => {
+    const s = setup();
+    createReminderRunner(s.deps).start();
+    await flush();
+    s.emit('pets', 'reminder_schedules', 'reminder_occurrences', 'change_log');
+    await flush();
+    expect(runs(s.calls)).toBe(2);
+  });
+
   it('does not run again for its own reconcile write', async () => {
     const s = setup();
     createReminderRunner(s.deps).start();
