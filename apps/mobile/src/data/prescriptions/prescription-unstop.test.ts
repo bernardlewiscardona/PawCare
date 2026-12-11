@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NOW, STALE, failure, fieldsOf, setup } from './edit-fixture';
+import { restoreStoppedDoses } from './prescription-repository';
+import type { SqlConnection } from '../sql';
 
 const STOPPED_BEFORE =
   'The treatment was stopped before this date. Choose an earlier start date, or undo the stop.';
@@ -139,5 +141,56 @@ describe('prescriptions.update: undo a Stop', () => {
     const e = await failure(t.at().update({ id: t.p.id, version: 1, stoppedAt: null }));
     expect([e.code, e.message]).toEqual(['CONFLICT', STALE]);
     expect(await t.doses(t.p.id)).toEqual(before);
+  });
+});
+
+describe('prescriptions.update: undo a Stop across a zone change', () => {
+  it('brings back the doses in the zone they were made in, then follows the owner', async () => {
+    const t = await stoppedSetup();
+    const owner = await t.owner.get();
+    await t.owner.update({ version: owner.version, timeZone: 'Asia/Tokyo' });
+    // A stopped prescription keeps the zone its doses were made in.
+    const held = await t.at().get(t.p.id);
+    expect([held.timeZone, held.version]).toEqual(['Asia/Manila', 2]);
+    const before = (await t.logs()).length;
+
+    const resumed = await t.at().update({ id: t.p.id, version: 2, stoppedAt: null });
+    for (const instant of CANCELLED_PAST) expect(await t.valid(instant)).toHaveLength(1);
+    expect(resumed.timeZone).toBe('Asia/Tokyo');
+    expect((await t.logs()).slice(before).map((l) => l.fields)).toEqual([
+      '["stoppedAt","timeZone","scheduleVersion"]',
+    ]);
+    // Future doses follow the new zone: 08:00 and 20:00 Tokyo are 23:00Z and 11:00Z.
+    await t.reminders().reconcile();
+    const future = (await t.doses(t.p.id)).filter(
+      (d) => d.scheduled_at_utc > NOW && d.invalidated_at === null,
+    );
+    expect(future[0]!.scheduled_at_utc).toBe('2026-12-05T11:00:00.000Z');
+  });
+});
+
+describe('restoreStoppedDoses', () => {
+  it('looks only as far as the doses that were stored', async () => {
+    // A Stop undone six months later: rows only ever existed about 14 days past the Stop.
+    let runs = 0;
+    const c = {
+      get: async () => ({ last: '2026-06-15T00:00:00.000Z' }),
+      all: async () => [],
+      run: async () => {
+        runs += 1;
+        return { changes: 0 };
+      },
+    } as unknown as SqlConnection;
+    const dailyTimes = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`);
+    await restoreStoppedDoses(
+      c,
+      'owner',
+      'rx',
+      { timeZone: 'Asia/Manila', startsOn: '2026-01-01', endsOn: null, dailyTimes },
+      '2026-06-01T00:00:00.000Z',
+      NOW,
+    );
+    expect(runs).toBeGreaterThan(0);
+    expect(runs).toBeLessThanOrEqual(15 * 24);
   });
 });

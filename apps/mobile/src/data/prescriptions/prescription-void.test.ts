@@ -68,11 +68,17 @@ describe('prescriptions.void', () => {
     const t = await setup();
     const p = await t.seeded();
     const stopped = await t.at().stop({ id: p.id, version: 1 });
-    await t.reminders().reconcile();
+    // No pass since the Stop: the reminders made at the first pass are still pending.
+    expect((await t.pending(p.id)).length).toBeGreaterThan(0);
     const voided = await t.at().void({ id: p.id, version: stopped.version, reason: 'Wrong pet' });
     expect([voided.status, voided.lifecycle]).toEqual(['VOIDED', 'STOPPED']);
     await t.reminders().reconcile();
     expect(await t.pending(p.id)).toEqual([]);
+    const past = (await t.doses(p.id)).find(
+      (d) => d.scheduled_at_utc < NOW && d.invalidated_at === null,
+    )!;
+    const refused = await failure(t.dosesAt().log({ doseId: past.id, status: 'TAKEN' }));
+    expect(fieldsOf(refused)).toEqual({ doseId: ['This treatment was voided.'] });
   });
 
   it('refuses a reason that is empty or over 500 characters', async () => {

@@ -30,7 +30,7 @@ VC-01,Record an administered vaccine,User Story,VC,High,Done,PF-02,docs/spec/epi
 VC-01-APP,Vaccine screens on the phone data layer,Task,VC,High,Proposed,VC-01 LOCAL-01,docs/spec/epics/VC.md
 VC-02,Record a prescription and owner-entered schedule,User Story,VC,High,Done,PF-02 RM-01 RM-02,docs/spec/epics/VC.md
 VC-02-APP,Prescription screens on the phone data layer,Task,VC,High,Proposed,VC-02 LOCAL-01,docs/spec/epics/VC.md
-VC-02-EDIT,Correct or void a prescription,Task,VC,High,In Progress,VC-02 RM-02-RX,docs/spec/epics/VC.md
+VC-02-EDIT,Correct or void a prescription,Task,VC,High,In Review,VC-02 RM-02-RX,docs/spec/epics/VC.md
 VC-02-EDIT-APP,"Prescription edit, void and undo-stop screens on the phone data layer",Task,VC,High,Proposed,VC-02-EDIT LOCAL-01,docs/spec/epics/VC.md
 VC-03,Log a medication dose and stop a prescription,User Story,VC,High,Done,VC-02 RM-02,docs/spec/epics/VC.md
 VC-03-APP,Dose checklist and Stop screens on the phone data layer,Task,VC,High,Proposed,VC-03 LOCAL-01,docs/spec/epics/VC.md

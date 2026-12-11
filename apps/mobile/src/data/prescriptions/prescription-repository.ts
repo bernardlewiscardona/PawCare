@@ -323,7 +323,7 @@ async function readLoggedDoseDates(
  * instant with the highest `schedule_version` is valid again. Nothing is inserted: past doses are
  * never invented (5 Dec 2026), and the reminder pass never touches rows at or before now.
  */
-async function restoreStoppedDoses(
+export async function restoreStoppedDoses(
   c: SqlConnection,
   ownerId: string,
   prescriptionId: string,
@@ -331,7 +331,17 @@ async function restoreStoppedDoses(
   stoppedAt: string,
   now: string,
 ): Promise<void> {
-  for (const instant of scheduledInstantsBetween(schedule, stoppedAt, now)) {
+  // Doses only ever exist about 14 days ahead of the pass, so a Stop undone months later has
+  // nothing to bring back past the last stored one: look no further than it.
+  const stored = await c.get<{ last: string | null }>(
+    `SELECT max(scheduled_at_utc) AS last FROM dose_occurrences
+      WHERE owner_id = ? AND prescription_id = ? AND invalidated_at IS NOT NULL
+        AND scheduled_at_utc >= ?`,
+    [ownerId, prescriptionId, stoppedAt],
+  );
+  if (!stored?.last) return;
+  const to = stored.last < now ? stored.last : now;
+  for (const instant of scheduledInstantsBetween(schedule, stoppedAt, to)) {
     await c.run(
       `UPDATE dose_occurrences SET invalidated_at = NULL
         WHERE id = (
@@ -384,11 +394,12 @@ export function createPrescriptionRepository(
     c: SqlConnection,
     id: string,
     version: number,
+    now: Date,
   ): Promise<{ row: PrescriptionRow; current: Prescription }> => {
     const record = await readEditableCareRecord(c, ownerId, id, 'PRESCRIPTION');
     if (!record) throw notFound();
     const [row] = await readRows(c, ownerId, record.id);
-    const [current] = await toPrescriptions(c, ownerId, [row!], deps.now());
+    const [current] = await toPrescriptions(c, ownerId, [row!], now);
     if (record.status === 'VOIDED') throw conflict(VOIDED_MESSAGE, current);
     if (record.version !== version) throw conflict(CONFLICT_MESSAGE, current);
     return { row: row!, current: current! };
@@ -596,10 +607,10 @@ export function createPrescriptionRepository(
     async void(rawInput) {
       const input = parseVoidPrescriptionInput(rawInput);
       return db.write(['care_records', 'change_log'], async (c) => {
-        const { row } = await readForChange(c, input.id, input.version);
+        const now = deps.now();
+        const { row } = await readForChange(c, input.id, input.version, now);
         const reason = normalizeVoidReason(input.reason);
         if (isRuleError(reason)) throw validationFailed({ reason: [reason.error] });
-        const now = deps.now();
         const at = now.toISOString();
         const changed = await voidCareRecord(c, {
           ownerId,
@@ -635,8 +646,25 @@ export function createPrescriptionRepository(
       return db.write(
         ['care_records', 'prescriptions', 'prescription_times', 'dose_occurrences', 'change_log'],
         async (c) => {
-          const { row, current } = await readForChange(c, dto.id, dto.version);
-          const { next, fields, scheduleChanged } = mergePrescriptionUpdate(current, dto);
+          const now = deps.now();
+          const { row, current } = await readForChange(c, dto.id, dto.version, now);
+          const merged = mergePrescriptionUpdate(current, dto);
+          const { next, fields } = merged;
+          let { scheduleChanged } = merged;
+          // A stopped prescription keeps the zone its doses were made in (see followOwnerZone);
+          // undoing the Stop brings them back in that zone, then follows the owner's zone again.
+          let timeZone = row.time_zone;
+          if (fields.includes('stoppedAt') && row.follows_owner_zone === 1) {
+            const owner = await c.get<{ time_zone: string }>(
+              'SELECT time_zone FROM owners WHERE id = ?',
+              [ownerId],
+            );
+            if (owner && owner.time_zone !== row.time_zone) {
+              timeZone = owner.time_zone;
+              fields.splice(fields.indexOf('stoppedAt') + 1, 0, 'timeZone');
+              scheduleChanged = true;
+            }
+          }
 
           const logged = await readLoggedDoseDates(c, ownerId, row.id, row.time_zone);
           const errors: FieldErrors = {};
@@ -671,7 +699,6 @@ export function createPrescriptionRepository(
           }
           if (fields.length === 0) return current;
 
-          const now = deps.now();
           const at = now.toISOString();
           const { changes } = await c.run(
             `UPDATE care_records SET occurrence_date = ?, version = version + 1, updated_at = ?
@@ -682,7 +709,7 @@ export function createPrescriptionRepository(
           await c.run(
             `UPDATE prescriptions SET medication_name = ?, dose_instructions = ?,
                prescriber_name = ?, starts_on = ?, ends_on = ?, schedule_mode = ?,
-               stopped_at = ?, schedule_version = schedule_version + ?
+               stopped_at = ?, time_zone = ?, schedule_version = schedule_version + ?
               WHERE owner_id = ? AND record_id = ?`,
             [
               next.medicationName,
@@ -692,6 +719,7 @@ export function createPrescriptionRepository(
               next.endsOn,
               next.scheduleMode,
               staysStopped ? current.stoppedAt : null,
+              timeZone,
               scheduleChanged ? 1 : 0,
               ownerId,
               row.id,
@@ -760,6 +788,8 @@ export function createPrescriptionRepository(
  * VC-02 / D-ERD-1: when the owner's zone changes, every prescription that follows it takes the new
  * zone and a new `schedule_version` (`RM-02-RX` rebuilds future doses from it). The daily times
  * stay as entered, and the care record's `version` doesn't change: this is not an owner edit.
+ * A stopped prescription keeps its zone, the one its doses were made in, so undoing the Stop
+ * (VC-02-EDIT) can bring them back; the undo then moves it to the owner's zone.
  * Runs inside the caller's write, which must include `'prescriptions'` and `'change_log'`.
  */
 export async function followOwnerZone(
@@ -772,6 +802,7 @@ export async function followOwnerZone(
     `SELECT p.record_id AS id, r.version FROM prescriptions p
      JOIN care_records r ON r.owner_id = p.owner_id AND r.id = p.record_id
      WHERE p.owner_id = ? AND p.follows_owner_zone = 1 AND p.time_zone <> ?
+       AND p.stopped_at IS NULL
      ORDER BY p.record_id`,
     [ownerId, timeZone],
   );
