@@ -22,7 +22,7 @@ PF-04-APP,"Archive, restore and turn-reminders-on screens on the phone data laye
 PF-PHOTO,Pet photo and owner avatar on the phone,Task,PF,Medium,Proposed,MR-02 PF-01 PF-02,docs/spec/epics/PF.md
 MR-01,Record a medical event,User Story,MR,High,Done,PF-02,docs/spec/epics/MR.md
 MR-01-APP,Medical event screens on the phone data layer,Task,MR,High,Proposed,MR-01 LOCAL-01,docs/spec/epics/MR.md
-MR-02,Attach medical documents,User Story,MR,High,Ready,FN-01 MR-01,docs/spec/epics/MR.md
+MR-02,Attach medical documents,User Story,MR,High,In Review,FN-01 MR-01,docs/spec/epics/MR.md
 MR-02-APP,"Attach (camera or file), attachment list with retry/remove, and in-app viewer on the phone data layer",Task,MR,High,Proposed,MR-02 LOCAL-01,docs/spec/epics/MR.md
 MR-03,Browse the unified pet health timeline,User Story,MR,High,Done,MR-01 VC-01 VC-02,docs/spec/epics/MR.md
 MR-03-APP,Health timeline screen on the phone data layer,Task,MR,High,Proposed,MR-03 MR-03-AP LOCAL-01,docs/spec/epics/MR.md

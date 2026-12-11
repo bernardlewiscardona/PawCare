@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LATEST_VERSION } from './migrations';
 import { DB_NAME, KEY_NAME, openPawCareData, type OpenEnv, type OpenResult } from './open';
 import type { SqlConnection } from './sql';
+import { createMemoryFiles } from './testing/memory-files';
 import { openNodeConnection } from './testing/node-sqlite';
 
 const NOW = new Date('2026-11-24T08:09:10.123Z');
@@ -27,6 +28,7 @@ function fakeEnv(options: FakeOptions = {}) {
   const keys = new Map(Object.entries(options.keys ?? {}));
   const files = new Set(options.files ?? []);
   const connections: FakeConnection[] = [];
+  const attachmentFiles = createMemoryFiles();
   let seed = 0;
 
   // Wraps a real in-memory SQLite: answers the SQLCipher pragmas, passes everything else through.
@@ -87,9 +89,10 @@ function fakeEnv(options: FakeOptions = {}) {
       return new Uint8Array(n).fill(seed);
     }),
     now: vi.fn(() => NOW),
+    attachmentFiles,
   } satisfies OpenEnv;
 
-  return { env, keys, files, connections };
+  return { env, keys, files, connections, attachmentFiles };
 }
 
 function expectState<S extends OpenResult['state']>(
@@ -122,6 +125,24 @@ describe('openPawCareData', () => {
 
     await ready.data.close();
     expect(connections[0]!.close).toHaveBeenCalled();
+  });
+
+  it('opens attachments and cleans up after an interrupted one', async () => {
+    const { env, attachmentFiles } = fakeEnv();
+    await (await attachmentFiles.createPart('attachments/x.pcf')).write(Uint8Array.of(1));
+    const ready = expectState(await openPawCareData(env), 'ready');
+    expect(attachmentFiles.parts()).toEqual([]);
+    expect(await ready.data.attachments.listForRecord('nope')).toEqual([]);
+  });
+
+  it('opens even when the attachment clean-up fails', async () => {
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { env, attachmentFiles } = fakeEnv();
+    attachmentFiles.listParts = async () => {
+      throw new Error('disk');
+    };
+    expectState(await openPawCareData(env), 'ready');
+    expect(warn).toHaveBeenCalledWith('[data] attachment sweep failed:', 'Error');
   });
 
   it('reuses the stored key on the next open', async () => {

@@ -26,6 +26,7 @@ The diagrams below were updated to match the implemented schema and the decision
 | Appointment outcome (review item 10) | `outcome_recorded_at` only | Adds `outcome_actor_id` |
 | Device tokens | Token globally unique | Unique among enabled rows; a new owner gets a new row, so deliveries can't cross owners |
 | Audit events | — | Append-only (trigger); the actor becomes NULL on account erasure |
+| Attachments on the phone (MR-02, 11 Dec 2026) | — | SQLite migration 0014: `storage_key` (the server's `object_key`) is a path in the app's private storage, and each file is encrypted there. A signature and structure check stands in for the malware scan until AUTH-01. Phone-only, on REJECTED rows only (never uploaded): `mime_type` NULL for the wrong type, `size_bytes` 0 or above 10 MB when rejected for size, and `reject_reason` (TYPE, SIZE, DAMAGED). `mime_type` stays NULL until a file is checked. The five-per-record limit is enforced in the phone repository |
 
 Rules that stay in the API: attachment limit of five per record, discrete-unit whole quantities, medical events link only Completed appointments, due date not before administration, fixed-daily schedules need at least one time, and every lifecycle/eligibility rule in the flows below.
 

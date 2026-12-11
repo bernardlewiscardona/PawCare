@@ -1,4 +1,5 @@
 import {
+  ErrorCode,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS_PER_RECORD,
   createFileCheck,
@@ -10,7 +11,7 @@ import {
 import { recordChange } from '../change-log';
 import type { Database } from '../database';
 import type { DataDeps } from '../deps';
-import { conflict, notFound, validationFailed } from '../errors';
+import { DataError, conflict, notFound, validationFailed } from '../errors';
 import { UUID } from '../paging';
 import type { SqlConnection } from '../sql';
 import type {
@@ -19,6 +20,7 @@ import type {
   Attachment,
   AttachmentRecordKind,
   AttachmentState,
+  OpenedAttachment,
   RemoveAttachmentInput,
   RetryAttachmentInput,
 } from '../types';
@@ -27,7 +29,14 @@ import {
   parseRemoveAttachmentInput,
   parseRetryAttachmentInput,
 } from './attachment-input';
-import { CHUNK_BYTES, FILES_KEY_NAME, createEncryptor } from './file-cipher';
+import {
+  CHUNK_BYTES,
+  FILES_KEY_NAME,
+  HEADER_BYTES,
+  SEALED_CHUNK_BYTES,
+  createDecryptor,
+  createEncryptor,
+} from './file-cipher';
 import type { AttachmentFiles, ByteReader, ByteWriter } from './files';
 
 export const LIMIT_MESSAGE = 'A record can hold up to 5 files. Remove one to add another.';
@@ -36,6 +45,14 @@ export const STALE_MESSAGE =
   'This file was changed elsewhere. Review the latest version and try again.';
 export const RETRY_MESSAGE = "Only a file that couldn't be added can be tried again.";
 const SOURCE_MESSAGE = "This file can't be read. Choose it again.";
+export const NOT_READY_MESSAGE = "This file can't be opened until it has been checked.";
+export const UNREADABLE_MESSAGE = "This file can't be opened on this phone.";
+const ABANDONED_AFTER_MS = 24 * 60 * 60 * 1000;
+const EXTENSION: Record<AttachmentMimeType, 'jpg' | 'png' | 'pdf'> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'application/pdf': 'pdf',
+};
 
 const ATTACHABLE: readonly string[] = ['MEDICAL', 'VACCINE', 'PRESCRIPTION'];
 /** How often (in chunks, ~1 MiB) taking a file in checks whether the owner removed it. */
@@ -75,6 +92,18 @@ export interface AttachmentRepository {
    * `NOT_FOUND`; already removed → `null`, nothing written.
    */
   remove(input: RemoveAttachmentInput): Promise<null>;
+  /**
+   * Decrypts a READY file to a copy in the app's cache for the in-app viewer; `close()` deletes it.
+   * Voided records and archived pets included. Not READY → `CONFLICT`; removed or unknown →
+   * `NOT_FOUND`; its bytes or key missing, or failing to decrypt → `FILE_UNREADABLE`.
+   */
+  open(id: string): Promise<OpenedAttachment>;
+  /**
+   * Cleans up after interruptions; run once when the data opens, before anything is attached.
+   * Files left ADDING or CHECKING become FAILED; FAILED files unchanged for 24 hours are removed
+   * (abandoned); every `.part` and view copy is deleted. A finished stored file is never deleted.
+   */
+  sweep(): Promise<void>;
   /** A file not removed; voided records and archived pets included. Otherwise `NOT_FOUND`. */
   get(id: string): Promise<Attachment>;
   /** A record's files not removed, oldest first; `[]` for an unknown or another owner's record. */
@@ -142,12 +171,12 @@ function logFailure(step: string, error: unknown): void {
 
 const yieldToScreen = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-/** Reads up to `CHUNK_BYTES`, across short reads; shorter only at the end of the source. */
-async function readChunk(source: ByteReader): Promise<Uint8Array> {
+/** Reads up to `size` bytes, across short reads; shorter only at the end of the source. */
+async function readChunk(source: ByteReader, size = CHUNK_BYTES): Promise<Uint8Array> {
   const parts: Uint8Array[] = [];
   let length = 0;
-  while (length < CHUNK_BYTES) {
-    const part = await source.read(CHUNK_BYTES - length);
+  while (length < size) {
+    const part = await source.read(size - length);
     if (part.length === 0) break;
     parts.push(part);
     length += part.length;
@@ -181,6 +210,10 @@ async function readAttachableRecord(
 }
 
 /** The owner's file whose record can still change, or throws `NOT_FOUND` / `CONFLICT`. */
+function unreadable(): DataError {
+  return new DataError(ErrorCode.FILE_UNREADABLE, UNREADABLE_MESSAGE);
+}
+
 function checkChangeable(row: Row | undefined, version: number): Row {
   if (!row || row.removed_at !== null || row.pet_archived_at !== null) throw notFound();
   if (row.record_status === 'VOIDED') throw conflict(VOIDED_MESSAGE, toAttachment(row));
@@ -523,6 +556,100 @@ export function createAttachmentRepository(
         });
         return null;
       });
+    },
+
+    async open(id) {
+      const row = await readRow(id);
+      if (!row || row.removed_at !== null) throw notFound();
+      if (row.scan_status !== 'CLEAN' || row.mime_type === null) {
+        throw conflict(NOT_READY_MESSAGE, toAttachment(row));
+      }
+      // Never creates a key: a new one couldn't open anything stored.
+      const hex = await files.keys.get(FILES_KEY_NAME);
+      if (hex === null || !KEY_PATTERN.test(hex)) throw unreadable();
+      const stored = await files.openStored(row.storage_key);
+      if (!stored) throw unreadable();
+      const key = hexToBytes(hex);
+      async function* decrypted(source: ByteReader): AsyncGenerator<Uint8Array> {
+        const header = await readChunk(source, HEADER_BYTES);
+        const decryptor = createDecryptor(key, row!.file_asset_id, header);
+        let current = await readChunk(source, SEALED_CHUNK_BYTES);
+        for (;;) {
+          const next =
+            current.length === SEALED_CHUNK_BYTES
+              ? await readChunk(source, SEALED_CHUNK_BYTES)
+              : new Uint8Array();
+          const last = next.length === 0;
+          yield decryptor.open(current, last);
+          if (last) return;
+          await yieldToScreen();
+          current = next;
+        }
+      }
+      let uri: string;
+      try {
+        uri = await files.writeViewCopy(EXTENSION[row.mime_type], decrypted(stored));
+      } catch (error) {
+        logFailure('open', error);
+        throw unreadable();
+      } finally {
+        await stored.close().catch(() => undefined);
+      }
+      return {
+        uri,
+        mimeType: row.mime_type,
+        name: row.original_name,
+        close: () => files.deleteViewCopy(uri),
+      };
+    },
+
+    async sweep() {
+      const now = deps.now();
+      const at = now.toISOString();
+      const cutoff = new Date(now.getTime() - ABANDONED_AFTER_MS).toISOString();
+      await db.write(['file_assets', 'change_log'], async (c) => {
+        const stuck = await c.all<{ id: string; version: number }>(
+          `SELECT id, version FROM file_assets WHERE owner_id = ? AND removed_at IS NULL
+             AND scan_status IN ('PENDING_UPLOAD', 'SCANNING') ORDER BY id`,
+          [ownerId],
+        );
+        for (const asset of stuck) {
+          await c.run(
+            `UPDATE file_assets SET scan_status = 'FAILED', updated_at = ?
+             WHERE owner_id = ? AND id = ?`,
+            [at, ownerId, asset.id],
+          );
+          await recordChange(c, deps, {
+            ownerId,
+            entityType: 'file_asset',
+            entityId: asset.id,
+            entityVersion: asset.version,
+            action: 'file_asset.checked',
+            fields: ['scan_status'],
+          });
+        }
+        const abandoned = await c.all<{ id: string; version: number }>(
+          `SELECT id, version FROM file_assets WHERE owner_id = ? AND removed_at IS NULL
+             AND scan_status = 'FAILED' AND updated_at <= ? ORDER BY id`,
+          [ownerId, cutoff],
+        );
+        for (const asset of abandoned) {
+          await c.run(
+            'UPDATE file_assets SET removed_at = ?, updated_at = ? WHERE owner_id = ? AND id = ?',
+            [at, at, ownerId, asset.id],
+          );
+          await recordChange(c, deps, {
+            ownerId,
+            entityType: 'file_asset',
+            entityId: asset.id,
+            entityVersion: asset.version,
+            action: 'file_asset.abandoned',
+            fields: ['removed_at'],
+          });
+        }
+      });
+      for (const key of await files.listParts()) await files.deletePart(key);
+      await files.clearViewCopies();
     },
 
     async get(id) {

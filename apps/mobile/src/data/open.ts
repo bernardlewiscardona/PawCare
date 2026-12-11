@@ -30,6 +30,11 @@ import {
   createAppointmentRepository,
   type AppointmentRepository,
 } from './appointments/appointment-repository';
+import {
+  createAttachmentRepository,
+  type AttachmentRepository,
+} from './attachments/attachment-repository';
+import type { AttachmentFiles } from './attachments/files';
 import type { SqlConnection } from './sql';
 
 export const DB_NAME = 'pawcare.db';
@@ -56,6 +61,8 @@ export interface OpenEnv {
   connect(name: string): Promise<SqlConnection>;
   randomBytes(n: number): Uint8Array;
   now(): Date;
+  /** MR-02: attachment storage, the files key and the view copies. */
+  attachmentFiles: AttachmentFiles;
 }
 
 export interface PawCareData {
@@ -72,6 +79,7 @@ export interface PawCareData {
   customReminders: CustomReminderRepository;
   inbox: InboxRepository;
   appointments: AppointmentRepository;
+  attachments: AttachmentRepository;
   subscribe: Database['subscribe'];
   close(): Promise<void>;
 }
@@ -207,6 +215,18 @@ export async function openPawCareData(env: OpenEnv): Promise<OpenResult> {
       ensureOwner(c, deps),
     );
 
+    // Nothing can be adding a file yet, so this is the moment to clean up after an interruption.
+    // A failure is logged and never blocks opening: the files stay as they were.
+    const attachments = createAttachmentRepository(db, deps, ownerId, env.attachmentFiles);
+    try {
+      await attachments.sweep();
+    } catch (error) {
+      console.warn(
+        '[data] attachment sweep failed:',
+        error instanceof Error ? error.name : 'unknown',
+      );
+    }
+
     const open = connection;
     return {
       state: 'ready',
@@ -226,6 +246,7 @@ export async function openPawCareData(env: OpenEnv): Promise<OpenResult> {
         customReminders: createCustomReminderRepository(db, deps, ownerId),
         inbox: createInboxRepository(db, deps, ownerId),
         appointments: createAppointmentRepository(db, deps, ownerId),
+        attachments,
         subscribe: db.subscribe,
         // Queued, so work already started finishes before the connection closes.
         close: () => db.read(() => open.close()),

@@ -5,6 +5,7 @@ import { File } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import * as SQLite from 'expo-sqlite';
 import { expoConnection } from './expo-connection';
+import { expoAttachmentFiles } from './expo-files';
 import type { OpenEnv } from './open';
 
 // Device-only: never migrated to another device by a backup restore.
@@ -41,5 +42,6 @@ export function expoOpenEnv(): OpenEnv {
     // in development when it thinks a remote debugger is attached.
     randomBytes: (n) => Crypto.getRandomValues(new Uint8Array(n)),
     now: () => new Date(),
+    attachmentFiles: expoAttachmentFiles(),
   };
 }
