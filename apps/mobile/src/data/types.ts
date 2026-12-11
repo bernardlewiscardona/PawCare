@@ -42,6 +42,31 @@ export interface Pet {
   archivedAt: string | null;
 }
 
+/** PF-04: archive or restore; `version` is the one you last read. */
+export interface ArchivePetInput {
+  id: string;
+  version: number;
+}
+export type RestorePetInput = ArchivePetInput;
+
+/** PF-04: a Planned visit that blocks an archive, in the visit's own zone. */
+export interface ArchiveBlockingVisit {
+  id: string;
+  title: string;
+  localStartDate: string;
+  localStartTime: string;
+  timeZone: string;
+  /** It starts now or earlier: the owner records the outcome (AP-05) or cancels it. */
+  needsUpdate: boolean;
+}
+
+/** `archived: true` lists only archived pets (PF-04); otherwise only active ones. */
+export interface PetListQuery {
+  archived?: boolean;
+  limit?: number;
+  cursor?: string;
+}
+
 export interface CreatePetInput {
   name: string;
   species: Pet['species'];

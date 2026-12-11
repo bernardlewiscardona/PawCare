@@ -18,6 +18,8 @@ export const ErrorCode = {
    * the caller resends with the named `confirm…` flag (MR-01: `confirmBeforeBirth`).
    */
   CONFIRMATION_REQUIRED: 'CONFIRMATION_REQUIRED',
+  /** PF-04: Planned visits block a pet's archive; `details.appointments` lists them. */
+  ARCHIVE_BLOCKED: 'ARCHIVE_BLOCKED',
   TOO_MANY_REQUESTS: 'TOO_MANY_REQUESTS',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
   SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
