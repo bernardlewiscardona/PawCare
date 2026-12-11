@@ -11,7 +11,7 @@ import {
   asRecord,
   rejectUnknown,
 } from '../shape';
-import type { CreatePetInput, UpdatePetInput } from '../types';
+import type { ArchivePetInput, CreatePetInput, UpdatePetInput } from '../types';
 
 const FIELDS = [
   'name',
@@ -93,4 +93,21 @@ export function parseUpdatePetInput(input: unknown): UpdatePetInput {
   checkOptionalFields(record, errors, true);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as UpdatePetInput;
+}
+
+/**
+ * PF-04: the shape of an archive or restore. A string `id` that isn't a UUID is left to the
+ * repository, which answers it with `NOT_FOUND`.
+ */
+export function parsePetVersionInput(input: unknown): ArchivePetInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['id', 'version'], errors);
+  if (typeof record.id !== 'string') errors.id = [INVALID];
+  const { version } = record;
+  if (!Number.isInteger(version) || (version as number) < 1 || (version as number) > MAX_INT4) {
+    errors.version = [VERSION];
+  }
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as ArchivePetInput;
 }

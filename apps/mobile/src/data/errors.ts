@@ -1,4 +1,5 @@
 import { ErrorCode, type FieldErrors } from '@pawcare/core';
+import type { ArchiveBlockingVisit } from './types';
 
 /** The phone's counterpart of the API's error envelope: screens branch on `code`, never `message`. */
 export class DataError extends Error {
@@ -44,4 +45,12 @@ export function confirmationRequired(
     warnings,
     ...extra,
   });
+}
+
+export const ARCHIVE_BLOCKED_MESSAGE =
+  'This pet has planned visits. Record what happened or cancel them, then archive the pet.';
+
+/** PF-04: the pet's Planned visits, past or upcoming (D-ERD-2), that the owner must resolve first. */
+export function archiveBlocked(appointments: ArchiveBlockingVisit[]): DataError {
+  return new DataError(ErrorCode.ARCHIVE_BLOCKED, ARCHIVE_BLOCKED_MESSAGE, { appointments });
 }

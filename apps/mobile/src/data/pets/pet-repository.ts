@@ -4,8 +4,24 @@ import type { Database } from '../database';
 import type { SqlConnection } from '../sql';
 import type { DataDeps } from '../deps';
 import { UUID, parsePageQuery } from '../paging';
-import { conflict, notFound, profileSetupRequired, validationFailed } from '../errors';
-import type { CreatePetInput, Pet, PetPage, UpdatePetInput } from '../types';
+import {
+  archiveBlocked,
+  conflict,
+  notFound,
+  profileSetupRequired,
+  validationFailed,
+} from '../errors';
+import { INVALID } from '../shape';
+import type {
+  ArchivePetInput,
+  CreatePetInput,
+  Pet,
+  PetListQuery,
+  PetPage,
+  RestorePetInput,
+  UpdatePetInput,
+} from '../types';
+import { readBlockingVisits } from './pet-archive';
 import {
   DATE_NEEDS_WEIGHT,
   ESTIMATE_NEEDS_DATE,
@@ -14,7 +30,7 @@ import {
   toPet,
   type PetRow,
 } from './pet-fields';
-import { parseCreatePetInput, parseUpdatePetInput } from './pet-input';
+import { parseCreatePetInput, parsePetVersionInput, parseUpdatePetInput } from './pet-input';
 import { mergePetUpdate } from './pet-update';
 
 const SETUP_MESSAGE = 'Finish setting up your profile before adding a pet.';
@@ -22,7 +38,8 @@ const CONFLICT_MESSAGE = 'This pet was changed elsewhere. Review the latest vers
 
 export interface PetRepository {
   create(input: CreatePetInput): Promise<Pet>;
-  list(query?: { limit?: number; cursor?: string }): Promise<PetPage>;
+  /** Active pets by ID; `archived: true` lists archived pets instead (PF-04). */
+  list(query?: PetListQuery): Promise<PetPage>;
   get(id: string): Promise<Pet>;
   /** Edits an active pet. Stale `version` → `CONFLICT`; archived or unknown → `NOT_FOUND`. */
   update(input: UpdatePetInput): Promise<Pet>;
@@ -30,6 +47,15 @@ export interface PetRepository {
   selected(): Promise<Pet | null>;
   /** Stores the selection. Unknown, malformed or archived pets are `NOT_FOUND`. */
   select(id: string): Promise<Pet>;
+  /**
+   * PF-04: archives an active pet. Errors in order: shape (`VALIDATION_FAILED`), unknown, malformed
+   * or another owner's (`NOT_FOUND`); an already archived pet is returned as stored, whatever
+   * `version` says; stale `version` (`CONFLICT` with `details.current`); any Planned visit of the pet
+   * (`ARCHIVE_BLOCKED` with `details.appointments`, nothing written).
+   */
+  archive(input: ArchivePetInput): Promise<Pet>;
+  /** PF-04: restores an archived pet; an active one is returned as stored. Reminders stay off. */
+  restore(input: RestorePetInput): Promise<Pet>;
 }
 
 /** Validated pet fields, before defaults. The weight is kilograms, as in the API. */
@@ -108,8 +134,37 @@ async function storeSelection(c: SqlConnection, ownerId: string, petId: string, 
   );
 }
 
+async function readOwnedPet(c: SqlConnection, ownerId: string, id: string) {
+  if (!UUID.test(id)) return undefined;
+  return c.get<PetRow>('SELECT * FROM pets WHERE owner_id = ? AND id = ?', [ownerId, id]);
+}
+
 /** Every query is scoped to `ownerId`, the phone's owner from `ensureOwner`. */
 export function createPetRepository(db: Database, deps: DataDeps, ownerId: string): PetRepository {
+  /** Sets or clears `archived_at` on the row as read (same version), and logs it. */
+  async function setArchivedAt(
+    c: SqlConnection,
+    row: PetRow,
+    archivedAt: string | null,
+    action: 'pet.archived' | 'pet.restored',
+    at: string,
+  ): Promise<void> {
+    const { changes } = await c.run(
+      `UPDATE pets SET archived_at = ?, version = version + 1, updated_at = ?
+        WHERE owner_id = ? AND id = ? AND version = ?`,
+      [archivedAt, at, ownerId, row.id, row.version],
+    );
+    if (changes === 0) throw conflict(CONFLICT_MESSAGE, toPet(row));
+    await recordChange(c, deps, {
+      ownerId,
+      entityType: 'pet',
+      entityId: row.id,
+      entityVersion: row.version + 1,
+      action,
+      fields: ['archivedAt'],
+    });
+  }
+
   return {
     async create(rawInput) {
       return db.write(['pets', 'pet_selection', 'change_log'], async (c) => {
@@ -168,10 +223,14 @@ export function createPetRepository(db: Database, deps: DataDeps, ownerId: strin
     },
 
     async list(query = {}) {
+      if (query.archived !== undefined && typeof query.archived !== 'boolean') {
+        throw validationFailed({ archived: [INVALID] });
+      }
       const { limit, cursor } = parsePageQuery(query);
+      const state = query.archived === true ? 'IS NOT NULL' : 'IS NULL';
       const rows = await db.read((c) =>
         c.all<PetRow>(
-          `SELECT * FROM pets WHERE owner_id = ? AND archived_at IS NULL AND (? IS NULL OR id > ?)
+          `SELECT * FROM pets WHERE owner_id = ? AND archived_at ${state} AND (? IS NULL OR id > ?)
            ORDER BY id LIMIT ?`,
           [ownerId, cursor ?? null, cursor ?? null, limit + 1],
         ),
@@ -243,6 +302,35 @@ export function createPetRepository(db: Database, deps: DataDeps, ownerId: strin
         if (!row) throw notFound();
         await storeSelection(c, ownerId, id, deps.now().toISOString());
         return toPet(row);
+      });
+    },
+
+    async archive(rawInput) {
+      const input = parsePetVersionInput(rawInput);
+      return db.write(['pets', 'appointments', 'reminder_schedules', 'change_log'], async (c) => {
+        const now = deps.now();
+        const row = await readOwnedPet(c, ownerId, input.id);
+        if (!row) throw notFound();
+        if (row.archived_at !== null) return toPet(row);
+        if (row.version !== input.version) throw conflict(CONFLICT_MESSAGE, toPet(row));
+        const blocking = await readBlockingVisits(c, ownerId, row.id, now);
+        if (blocking.length > 0) throw archiveBlocked(blocking);
+        const at = now.toISOString();
+        await setArchivedAt(c, row, at, 'pet.archived', at);
+        return toPet((await readOwnedPet(c, ownerId, row.id))!);
+      });
+    },
+
+    async restore(rawInput) {
+      const input = parsePetVersionInput(rawInput);
+      return db.write(['pets', 'change_log'], async (c) => {
+        const now = deps.now();
+        const row = await readOwnedPet(c, ownerId, input.id);
+        if (!row) throw notFound();
+        if (row.archived_at === null) return toPet(row);
+        if (row.version !== input.version) throw conflict(CONFLICT_MESSAGE, toPet(row));
+        await setArchivedAt(c, row, null, 'pet.restored', now.toISOString());
+        return toPet((await readOwnedPet(c, ownerId, row.id))!);
       });
     },
 
