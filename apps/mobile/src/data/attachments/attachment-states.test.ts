@@ -28,6 +28,10 @@ describe('attachments: rejected files', () => {
         mimeType: null,
       });
       expect(t.files.sourceOpens(uri)).toBe(0);
+      const created = (await t.logs()).filter((l) => l.action === 'file_asset.created').at(-1);
+      expect(created?.fields).toBe(
+        '["storage_key","original_name","mime_type","size_bytes","purpose","scan_status","reject_reason"]',
+      );
     }
   });
 
@@ -106,7 +110,7 @@ describe('attachments: failed files and retry', () => {
     const actions = (await t.logs()).map((l) => l.action);
     expect(actions).toContain('file_asset.retried');
     expect((await t.logs()).find((l) => l.action === 'file_asset.retried')).toMatchObject({
-      fields: '["scan_status","version"]',
+      fields: '["scan_status","reject_reason","mime_type","size_bytes","version"]',
       entity_version: 2,
     });
   });
@@ -124,6 +128,9 @@ describe('attachments: failed files and retry', () => {
         name: 'Labs.pdf',
       }),
     ).toMatchObject({ name: 'Labs.pdf', state: 'READY' });
+    expect((await t.logs()).find((l) => l.action === 'file_asset.retried')?.fields).toBe(
+      '["scan_status","reject_reason","mime_type","size_bytes","original_name","version"]',
+    );
   });
 
   it('retries only a failed file, at its current version, on a record that takes files', async () => {
@@ -212,6 +219,39 @@ describe('attachments: removed while being added', () => {
     );
     await removal;
     expect(Math.max(...progress)).toBeLessThan(1);
+    expect(t.files.parts()).toEqual([]);
+  });
+});
+
+describe('attachments: removed while being checked', () => {
+  it('keeps no stored file when removed after the check started', async () => {
+    const t = await attachmentSetup();
+    let id: string | undefined;
+    let removal: Promise<unknown> | undefined;
+    // Right after the CHECKING write commits, remove the file before the pipeline goes on.
+    const off = t.db.subscribe((tables) => {
+      if (id && !removal && tables.has('file_assets')) {
+        removal = t.attachments.remove({ id, version: 1 });
+      }
+    });
+    const result = await t.attachments.attach(
+      {
+        recordId: t.medical.id,
+        name: 'Lab.pdf',
+        sourceUri: t.source('Lab.pdf', pdfOfSize(3 * CHUNK_BYTES)),
+      },
+      {
+        onProgress: () => {
+          void t.attachments.listForRecord(t.medical.id).then(([file]) => {
+            id ??= file?.id;
+          });
+        },
+      },
+    );
+    off();
+    await removal;
+    expect(result).toBeNull();
+    expect(t.files.stored().size).toBe(0);
     expect(t.files.parts()).toEqual([]);
   });
 });

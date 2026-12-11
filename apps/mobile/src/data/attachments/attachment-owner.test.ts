@@ -61,7 +61,9 @@ describe("attachments: another owner's files", () => {
   it("aren't touched by the sweep", async () => {
     const t = await attachmentSetup();
     await theirAttachment(t, 'SCANNING');
+    const before = await snapshot(t);
     await t.attachments.sweep();
+    expect(await snapshot(t)).toEqual(before);
     const row = await t.db.read((c) =>
       c.get('SELECT scan_status FROM file_assets WHERE id = ?', [THEIR_ASSET]),
     );

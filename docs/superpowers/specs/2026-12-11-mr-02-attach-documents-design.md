@@ -114,11 +114,15 @@ and which AUTH-01 doesn't upload:
 ### Shared rules — `packages/core` (`file-rules.ts`)
 
 - `MAX_ATTACHMENT_BYTES = 10_485_760`, `MAX_ATTACHMENTS_PER_RECORD = 5`.
-- `validateAttachmentName(name)`: trimmed 1–255 characters, no `/`, `\` or control characters.
+- `normalizeAttachmentName(name)`: trimmed 1–255 characters, no `/`, `\`, control characters
+  (C0, DEL, C1) or bidirectional overrides and isolates (U+202A–U+202E, U+2066–U+2069).
 - A streaming checker, `createFileCheck()`: fed chunk by chunk, then `finish()` returns
   `{ ok: true, mimeType }` or `{ ok: false, reason: 'TYPE' | 'DAMAGED' }`. It keeps only the first
   bytes and a short tail, never the whole file.
-  - JPEG: starts `FF D8 FF`; ends with the EOI marker `FF D9`, allowing trailing zero bytes.
+  - JPEG: starts `FF D8 FF`; its header segments are walked to the image data (SOS), so an EXIF
+    thumbnail's own end marker is skipped, and an EOI marker (`FF D9`) must follow. Data after it
+    is allowed (motion photos and some cameras append it). Changed after the final review, 11 Dec
+    2026: the first rule (the file must end with EOI) would have rejected ordinary phone photos.
   - PNG: the 8-byte signature, `IHDR` as the first chunk, and an `IEND` chunk.
   - PDF: starts `%PDF-1.` or `%PDF-2.`; `%%EOF` within the last 1,024 bytes.
   - Anything else, HEIC, ZIP, executables (`MZ`, `\x7FELF`) and HTML/SVG included, is `TYPE`.

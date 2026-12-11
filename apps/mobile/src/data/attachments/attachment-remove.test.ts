@@ -32,6 +32,18 @@ describe('attachments: remove', () => {
     });
   });
 
+  it('removes rejected and failed files', async () => {
+    const t = await attachmentSetup();
+    const rejected = (await t.attach(t.medical.id, 'Bad.pdf', new TextEncoder().encode('nope')))!;
+    t.files.failWritesAfter(5);
+    const failed = (await t.attach(t.medical.id, 'Lab.pdf', PDF))!;
+    expect([rejected.state, failed.state]).toEqual(['REJECTED', 'FAILED']);
+    for (const file of [rejected, failed]) {
+      expect(await t.attachments.remove({ id: file.id, version: 1 })).toBeNull();
+    }
+    expect(await t.attachments.listForRecord(t.medical.id)).toEqual([]);
+  });
+
   it('frees a place in the limit', async () => {
     const t = await attachmentSetup();
     const files: Attachment[] = [];
