@@ -20,6 +20,8 @@ export const ErrorCode = {
   CONFIRMATION_REQUIRED: 'CONFIRMATION_REQUIRED',
   /** PF-04: Planned visits block a pet's archive; `details.appointments` lists them. */
   ARCHIVE_BLOCKED: 'ARCHIVE_BLOCKED',
+  /** MR-02: a Ready file's bytes or key are missing, or it fails to decrypt; it can't be opened. */
+  FILE_UNREADABLE: 'FILE_UNREADABLE',
   TOO_MANY_REQUESTS: 'TOO_MANY_REQUESTS',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
   SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
