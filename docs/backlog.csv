@@ -8,7 +8,7 @@ AP,Owner appointment diary,Epic,,High,Proposed,,docs/spec/epics/AP.md
 RM,Reminders,Epic,,High,Proposed,,docs/spec/epics/RM.md
 IN,Household inventory,Epic,,Medium,Proposed,,docs/spec/epics/IN.md
 SETUP-01,Initialize PawCare repository and development environment,Task,SETUP,High,Done,,docs/spec/epics/SETUP.md
-FN-01,Enforce owner access boundaries,User Story,FN,High,In Review,SETUP-01,docs/spec/epics/FN.md
+FN-01,Enforce owner access boundaries,User Story,FN,High,Done,SETUP-01,docs/spec/epics/FN.md
 AUTH-01,Sign in with Google and upload phone data,Task,FN,High,Proposed,FN-01,docs/spec/epics/FN.md
 FN-02,Request permanent account and data deletion,User Story,FN,High,Proposed,all resource stories (release gate: retention policy),docs/spec/epics/FN.md
 PF-01,Create and edit the owner profile,User Story,PF,High,Done,FN-01 LOCAL-01,docs/spec/epics/PF.md
@@ -17,7 +17,7 @@ PF-02,Register a pet,User Story,PF,High,Done,FN-01 LOCAL-01,docs/spec/epics/PF.m
 PF-02-APP,Pet registration screens on the phone data layer,Task,PF,High,Proposed,PF-02 LOCAL-01,docs/spec/epics/PF.md
 PF-03,Select and edit pet profiles,User Story,PF,High,Done,PF-02,docs/spec/epics/PF.md
 PF-03-APP,Pet switcher and edit screens on the phone data layer,Task,PF,High,Proposed,PF-03 LOCAL-01,docs/spec/epics/PF.md
-PF-04,Archive and restore a pet,User Story,PF,Medium,Proposed,PF-02 AP-03 RM-02,docs/spec/epics/PF.md
+PF-04,Archive and restore a pet,User Story,PF,Medium,In Progress,PF-02 AP-03 RM-02,docs/spec/epics/PF.md
 MR-01,Record a medical event,User Story,MR,High,Done,PF-02,docs/spec/epics/MR.md
 MR-01-APP,Medical event screens on the phone data layer,Task,MR,High,Proposed,MR-01 LOCAL-01,docs/spec/epics/MR.md
 MR-02,Attach medical documents,User Story,MR,High,Proposed,FN-01 MR-01,docs/spec/epics/MR.md
@@ -30,7 +30,7 @@ VC-01,Record an administered vaccine,User Story,VC,High,Done,PF-02,docs/spec/epi
 VC-01-APP,Vaccine screens on the phone data layer,Task,VC,High,Proposed,VC-01 LOCAL-01,docs/spec/epics/VC.md
 VC-02,Record a prescription and owner-entered schedule,User Story,VC,High,Done,PF-02 RM-01 RM-02,docs/spec/epics/VC.md
 VC-02-APP,Prescription screens on the phone data layer,Task,VC,High,Proposed,VC-02 LOCAL-01,docs/spec/epics/VC.md
-VC-02-EDIT,Correct or void a prescription,Task,VC,High,In Review,VC-02 RM-02-RX,docs/spec/epics/VC.md
+VC-02-EDIT,Correct or void a prescription,Task,VC,High,Done,VC-02 RM-02-RX,docs/spec/epics/VC.md
 VC-02-EDIT-APP,"Prescription edit, void and undo-stop screens on the phone data layer",Task,VC,High,Proposed,VC-02-EDIT LOCAL-01,docs/spec/epics/VC.md
 VC-03,Log a medication dose and stop a prescription,User Story,VC,High,Done,VC-02 RM-02,docs/spec/epics/VC.md
 VC-03-APP,Dose checklist and Stop screens on the phone data layer,Task,VC,High,Proposed,VC-03 LOCAL-01,docs/spec/epics/VC.md
