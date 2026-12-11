@@ -227,9 +227,11 @@ Version rule (my call): `version` changes only on the owner's actions (attach, r
 the pipeline's own state changes, so "Cancel" while a file is being added doesn't conflict with
 the progress it is cancelling. The pipeline still checks `removed_at` before every write.
 
-Voided records and archived pets (decision 6, extended as my call): no attach, retry or remove;
-listing and opening still work. A rejected file on a record voided afterwards stays listed; it no
-longer matters, since the record takes no new files.
+Voided records and archived pets (decision 6, extended as my call): no attach or retry; listing
+and opening still work. Removal works on a voided record (the user's call after review, 11 Dec
+2026: a record can't be un-voided, so a wrong document must still be removable); an archived pet's
+records stay read-only (`NOT_FOUND`) until the pet is restored. A rejected file on a record voided
+afterwards stays listed until the owner removes it.
 
 ### Change log
 
@@ -271,8 +273,9 @@ Edge cases:
 Shared requirements and rules:
 
 - Another owner's record or attachment ID: `NOT_FOUND` on every method, nothing counted or named.
-- Voided record: attach `CONFLICT`; existing files list and open. Archived pet: attach `NOT_FOUND`;
-  existing files list and open. Appointment record: `NOT_FOUND`.
+- Voided record: attach and retry `CONFLICT`; remove works; existing files list and open. Archived
+  pet: attach, retry and remove `NOT_FOUND`; existing files list and open. Appointment record:
+  `NOT_FOUND`.
 - Stale `version` on remove and retry: `CONFLICT` with the current attachment.
 - Encryption: the stored file contains none of the source bytes in order; a flipped byte, a
   swapped chunk and a truncated file each give `FILE_UNREADABLE`; a different asset's associated

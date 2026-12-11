@@ -4,7 +4,6 @@ import { PDF } from '../testing/file-fixtures';
 import type { Attachment } from '../types';
 
 const STALE = 'This file was changed elsewhere. Review the latest version and try again.';
-const VOIDED = "This record was voided. Files can't be added or changed.";
 
 describe('attachments: remove', () => {
   it('hides the file for good and keeps its encrypted bytes', async () => {
@@ -70,7 +69,7 @@ describe('attachments: remove', () => {
     expect(await t.logs()).toHaveLength(before);
   });
 
-  it("refuses unknown files, and changes on voided records and archived pets' records", async () => {
+  it("refuses unknown files and archived pets' records", async () => {
     const t = await attachmentSetup();
     expect(
       (
@@ -79,15 +78,28 @@ describe('attachments: remove', () => {
         )
       ).code,
     ).toBe('NOT_FOUND');
-    const onVaccine = (await t.attach(t.vaccine.id, 'Card.jpg', PDF))!;
     const onMedical = (await t.attach(t.medical.id, 'Lab.pdf', PDF))!;
-    await t.vaccines.void({ id: t.vaccine.id, version: 1, reason: 'Wrong pet' });
-    const e = await rejection(t.attachments.remove({ id: onVaccine.id, version: 1 }));
-    expect([e.code, e.message]).toEqual(['CONFLICT', VOIDED]);
     await t.pets.archive({ id: t.pet.id, version: 1 });
     expect((await rejection(t.attachments.remove({ id: onMedical.id, version: 1 }))).code).toBe(
       'NOT_FOUND',
     );
+  });
+
+  it("removes a voided record's file, so a wrong document can still be taken off", async () => {
+    const t = await attachmentSetup();
+    const onVaccine = (await t.attach(t.vaccine.id, 'Card.pdf', PDF))!;
+    await t.vaccines.void({ id: t.vaccine.id, version: 1, reason: 'Wrong pet' });
+    expect(await t.attachments.remove({ id: onVaccine.id, version: 1 })).toBeNull();
+    expect(await t.attachments.listForRecord(t.vaccine.id)).toEqual([]);
+    expect((await t.logs()).at(-1)?.action).toBe('file_asset.removed');
+  });
+
+  it('still refuses a stale removal on a voided record', async () => {
+    const t = await attachmentSetup();
+    const onVaccine = (await t.attach(t.vaccine.id, 'Card.pdf', PDF))!;
+    await t.vaccines.void({ id: t.vaccine.id, version: 1, reason: 'Wrong pet' });
+    const e = await rejection(t.attachments.remove({ id: onVaccine.id, version: 2 }));
+    expect([e.code, e.message]).toEqual(['CONFLICT', STALE]);
   });
 
   it("still lists a voided record's and an archived pet's files", async () => {
