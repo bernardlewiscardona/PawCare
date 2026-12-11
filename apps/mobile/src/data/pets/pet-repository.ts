@@ -21,7 +21,10 @@ import type {
   RestorePetInput,
   UpdatePetInput,
 } from '../types';
-import { readBlockingVisits } from './pet-archive';
+import { REMINDERS_OFF_SQL, readBlockingVisits, suppressPetReminders } from './pet-archive';
+
+/** Every pet read: the row plus the derived `reminders_off` (PF-04). */
+const PET = `SELECT p.*, ${REMINDERS_OFF_SQL} AS reminders_off`;
 import {
   DATE_NEEDS_WEIGHT,
   ESTIMATE_NEEDS_DATE,
@@ -120,7 +123,7 @@ async function readActivePet(
   id: string,
 ): Promise<PetRow | undefined> {
   if (!UUID.test(id)) return undefined;
-  return c.get<PetRow>('SELECT * FROM pets WHERE owner_id = ? AND id = ? AND archived_at IS NULL', [
+  return c.get<PetRow>(`${PET} FROM pets p WHERE owner_id = ? AND id = ? AND archived_at IS NULL`, [
     ownerId,
     id,
   ]);
@@ -136,7 +139,7 @@ async function storeSelection(c: SqlConnection, ownerId: string, petId: string, 
 
 async function readOwnedPet(c: SqlConnection, ownerId: string, id: string) {
   if (!UUID.test(id)) return undefined;
-  return c.get<PetRow>('SELECT * FROM pets WHERE owner_id = ? AND id = ?', [ownerId, id]);
+  return c.get<PetRow>(`${PET} FROM pets p WHERE owner_id = ? AND id = ?`, [ownerId, id]);
 }
 
 /** Every query is scoped to `ownerId`, the phone's owner from `ensureOwner`. */
@@ -214,7 +217,7 @@ export function createPetRepository(db: Database, deps: DataDeps, ownerId: strin
           fields: Object.keys(input),
         });
         await storeSelection(c, ownerId, id, at);
-        const row = await c.get<PetRow>('SELECT * FROM pets WHERE owner_id = ? AND id = ?', [
+        const row = await c.get<PetRow>(`${PET} FROM pets p WHERE owner_id = ? AND id = ?`, [
           ownerId,
           id,
         ]);
@@ -230,7 +233,7 @@ export function createPetRepository(db: Database, deps: DataDeps, ownerId: strin
       const state = query.archived === true ? 'IS NOT NULL' : 'IS NULL';
       const rows = await db.read((c) =>
         c.all<PetRow>(
-          `SELECT * FROM pets WHERE owner_id = ? AND archived_at ${state} AND (? IS NULL OR id > ?)
+          `${PET} FROM pets p WHERE owner_id = ? AND archived_at ${state} AND (? IS NULL OR id > ?)
            ORDER BY id LIMIT ?`,
           [ownerId, cursor ?? null, cursor ?? null, limit + 1],
         ),
@@ -283,13 +286,13 @@ export function createPetRepository(db: Database, deps: DataDeps, ownerId: strin
       const row = await db.read(
         async (c) =>
           (await c.get<PetRow>(
-            `SELECT p.* FROM pet_selection s
+            `${PET} FROM pet_selection s
              JOIN pets p ON p.owner_id = s.owner_id AND p.id = s.pet_id
              WHERE s.owner_id = ? AND p.archived_at IS NULL`,
             [ownerId],
           )) ??
           (await c.get<PetRow>(
-            'SELECT * FROM pets WHERE owner_id = ? AND archived_at IS NULL ORDER BY id LIMIT 1',
+            `${PET} FROM pets p WHERE owner_id = ? AND archived_at IS NULL ORDER BY id LIMIT 1`,
             [ownerId],
           )),
       );
@@ -317,6 +320,7 @@ export function createPetRepository(db: Database, deps: DataDeps, ownerId: strin
         if (blocking.length > 0) throw archiveBlocked(blocking);
         const at = now.toISOString();
         await setArchivedAt(c, row, at, 'pet.archived', at);
+        await suppressPetReminders(c, deps, ownerId, row.id, at);
         return toPet((await readOwnedPet(c, ownerId, row.id))!);
       });
     },
@@ -337,7 +341,7 @@ export function createPetRepository(db: Database, deps: DataDeps, ownerId: strin
     async get(id) {
       const row = UUID.test(id)
         ? await db.read((c) =>
-            c.get<PetRow>('SELECT * FROM pets WHERE owner_id = ? AND id = ?', [ownerId, id]),
+            c.get<PetRow>(`${PET} FROM pets p WHERE owner_id = ? AND id = ?`, [ownerId, id]),
           )
         : undefined;
       if (!row) throw notFound();

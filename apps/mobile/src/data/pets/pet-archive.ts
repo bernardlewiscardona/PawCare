@@ -1,4 +1,5 @@
 import { localParts } from '@pawcare/core';
+import type { DataDeps } from '../deps';
 import type { SqlConnection } from '../sql';
 import type { ArchiveBlockingVisit } from '../types';
 
@@ -35,4 +36,92 @@ export async function readBlockingVisits(
       needsUpdate: row.starts_at_utc <= at,
     };
   });
+}
+
+/**
+ * PF-04: the care records of a pet that can still remind (status only, no dates): an `ACTIVE`
+ * vaccination with an unfulfilled due item, or an `ACTIVE`, fixed-daily, not stopped
+ * prescription. Appointments never count: a Planned visit blocks the archive. `owner` and `pet`
+ * are SQL expressions (`?` or columns of an outer query).
+ */
+function liveCareRecords(owner: string, pet: string): string {
+  return `SELECT r.id, r.kind FROM care_records r
+           WHERE r.owner_id = ${owner} AND r.pet_id = ${pet} AND r.status = 'ACTIVE'
+             AND ((r.kind = 'VACCINE' AND EXISTS (
+                    SELECT 1 FROM vaccine_due_items d
+                     WHERE d.owner_id = r.owner_id AND d.vaccination_id = r.id
+                       AND d.fulfilled_by_vaccination_id IS NULL))
+               OR (r.kind = 'PRESCRIPTION' AND EXISTS (
+                    SELECT 1 FROM prescriptions x
+                     WHERE x.owner_id = r.owner_id AND x.record_id = r.id
+                       AND x.schedule_mode = 'FIXED_DAILY' AND x.stopped_at IS NULL)))`;
+}
+
+/** The custom reminders of a pet that can still remind: switched on by the owner. */
+function liveCustomReminders(owner: string, pet: string): string {
+  return `SELECT cr.id FROM custom_reminders cr
+           WHERE cr.owner_id = ${owner} AND cr.pet_id = ${pet} AND cr.enabled = 1`;
+}
+
+/**
+ * SQL over the pet alias `p`: 1 while a reminder of the pet is off because of an archive and its
+ * source can still remind, so "Turn reminders back on" would bring something back.
+ */
+export const REMINDERS_OFF_SQL = `EXISTS (
+  SELECT 1 FROM reminder_schedules rs
+   WHERE rs.owner_id = p.owner_id AND rs.suppressed_by_archive = 1
+     AND (rs.care_record_id IN (SELECT id FROM (${liveCareRecords('p.owner_id', 'p.id')}))
+       OR rs.custom_reminder_id IN (${liveCustomReminders('p.owner_id', 'p.id')})))`;
+
+/**
+ * PF-04, in the archive's write: flags every reminder schedule of the pet, and creates a flagged
+ * schedule for each source that can still remind but has none yet (the pass would otherwise create
+ * an unflagged one after a restore). The pass then suppresses the waiting reminders.
+ */
+export async function suppressPetReminders(
+  c: SqlConnection,
+  deps: DataDeps,
+  ownerId: string,
+  petId: string,
+  at: string,
+): Promise<void> {
+  await c.run(
+    `UPDATE reminder_schedules
+        SET suppressed_by_archive = 1, version = version + 1, updated_at = ?
+      WHERE owner_id = ? AND suppressed_by_archive = 0
+        AND (care_record_id IN (SELECT id FROM care_records WHERE owner_id = ? AND pet_id = ?)
+          OR custom_reminder_id IN
+             (SELECT id FROM custom_reminders WHERE owner_id = ? AND pet_id = ?))`,
+    [at, ownerId, ownerId, petId, ownerId, petId],
+  );
+  const care = await c.all<{ id: string; kind: 'VACCINE' | 'PRESCRIPTION' }>(
+    `SELECT live.id, live.kind FROM (${liveCareRecords('?', '?')}) live
+      WHERE NOT EXISTS (SELECT 1 FROM reminder_schedules s
+                         WHERE s.owner_id = ? AND s.care_record_id = live.id)
+      ORDER BY live.id`,
+    [ownerId, petId, ownerId],
+  );
+  for (const record of care) {
+    await c.run(
+      `INSERT INTO reminder_schedules
+         (id, owner_id, care_record_id, care_record_kind, suppressed_by_archive, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`,
+      [deps.newId(), ownerId, record.id, record.kind, at, at],
+    );
+  }
+  const custom = await c.all<{ id: string }>(
+    `SELECT live.id FROM (${liveCustomReminders('?', '?')}) live
+      WHERE NOT EXISTS (SELECT 1 FROM reminder_schedules s
+                         WHERE s.owner_id = ? AND s.custom_reminder_id = live.id)
+      ORDER BY live.id`,
+    [ownerId, petId, ownerId],
+  );
+  for (const reminder of custom) {
+    await c.run(
+      `INSERT INTO reminder_schedules
+         (id, owner_id, custom_reminder_id, suppressed_by_archive, created_at, updated_at)
+       VALUES (?, ?, ?, 1, ?, ?)`,
+      [deps.newId(), ownerId, reminder.id, at, at],
+    );
+  }
 }
