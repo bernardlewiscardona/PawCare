@@ -40,6 +40,11 @@ export interface Pet {
   createdAt: string;
   /** Set once the pet is archived (PF-04); archived pets are read-only and leave the selector. */
   archivedAt: string | null;
+  /**
+   * PF-04: a reminder of the pet is off because of an archive and its source can still remind.
+   * Offer "Turn reminders back on" (`pets.resumeReminders`) when the pet is active.
+   */
+  remindersOff: boolean;
 }
 
 /** PF-04: archive or restore; `version` is the one you last read. */

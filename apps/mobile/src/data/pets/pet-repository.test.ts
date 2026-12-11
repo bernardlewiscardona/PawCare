@@ -37,6 +37,7 @@ describe('pet repository: create', () => {
       version: 1,
       createdAt: '2026-11-24T08:00:00.000Z',
       archivedAt: null,
+      remindersOff: false,
     });
     expect(await pets.get(pet.id)).toEqual(pet);
   });

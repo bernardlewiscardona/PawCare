@@ -24,6 +24,8 @@ export interface PetRow {
   version: number;
   created_at: string;
   archived_at: string | null;
+  /** Derived by `REMINDERS_OFF_SQL` (PF-04). */
+  reminders_off: number;
 }
 
 export function toPet(row: PetRow): Pet {
@@ -42,6 +44,7 @@ export function toPet(row: PetRow): Pet {
     version: row.version,
     createdAt: row.created_at,
     archivedAt: row.archived_at,
+    remindersOff: row.reminders_off === 1,
   };
 }
 
