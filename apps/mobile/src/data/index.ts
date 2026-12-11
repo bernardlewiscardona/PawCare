@@ -69,7 +69,16 @@ export type {
   CancelAppointmentInput,
   AppointmentOutcome,
   RecordAppointmentOutcomeInput,
+  Attachment,
+  AttachmentState,
+  AttachmentRecordKind,
+  AttachInput,
+  AttachOptions,
+  RetryAttachmentInput,
+  RemoveAttachmentInput,
+  OpenedAttachment,
 } from './types';
+export type { AttachmentRepository } from './attachments/attachment-repository';
 export type { AppointmentRepository } from './appointments/appointment-repository';
 export type { InboxRepository } from './inbox/inbox-repository';
 export { APPOINTMENT_SNOOZE_MESSAGE } from './inbox/inbox-repository';
