@@ -26,6 +26,13 @@ export {
 } from './medical-rules.js';
 export { normalizeVoidReason } from './void-rules.js';
 export {
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS_PER_RECORD,
+  createFileCheck,
+  normalizeAttachmentName,
+} from './file-rules.js';
+export type { AttachmentMimeType, FileCheckResult, FileRejectReason } from './file-rules.js';
+export {
   APPOINTMENT_LEAD_MINUTES,
   DEFAULT_APPOINTMENT_LEAD_MINUTES,
   DEFAULT_DATE_ONLY_DELIVERY_TIME,
