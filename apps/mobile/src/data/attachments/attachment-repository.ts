@@ -86,10 +86,11 @@ export interface AttachmentRepository {
    */
   retry(input: RetryAttachmentInput, options?: AttachOptions): Promise<Attachment | null>;
   /**
-   * Removes a file in any state: it leaves `get`, `listForRecord` and `open` for good, and frees
-   * its place; its encrypted bytes stay until account deletion (FN-02). Stale `version` →
-   * `CONFLICT` with `details.current`; voided record → `CONFLICT`; archived pet or unknown →
-   * `NOT_FOUND`; already removed → `null`, nothing written.
+   * Removes a file in any state, voided records included (a wrong document can still be taken
+   * off): it leaves `get`, `listForRecord` and `open` for good, and frees its place; its encrypted
+   * bytes stay until account deletion (FN-02). Stale `version` → `CONFLICT` with
+   * `details.current`; archived pet or unknown → `NOT_FOUND`; already removed → `null`, nothing
+   * written.
    */
   remove(input: RemoveAttachmentInput): Promise<null>;
   /**
@@ -209,14 +210,24 @@ async function readAttachableRecord(
   return { kind: row.kind as AttachmentRecordKind };
 }
 
-/** The owner's file whose record can still change, or throws `NOT_FOUND` / `CONFLICT`. */
 function unreadable(): DataError {
   return new DataError(ErrorCode.FILE_UNREADABLE, UNREADABLE_MESSAGE);
 }
 
+/** The owner's file whose record can still change, or throws `NOT_FOUND` / `CONFLICT`. */
 function checkChangeable(row: Row | undefined, version: number): Row {
   if (!row || row.removed_at !== null || row.pet_archived_at !== null) throw notFound();
   if (row.record_status === 'VOIDED') throw conflict(VOIDED_MESSAGE, toAttachment(row));
+  return checkVersion(row, version);
+}
+
+/** Removal is allowed on a voided record, so a wrong document can still be taken off it. */
+function checkRemovable(row: Row | undefined, version: number): Row {
+  if (!row || row.removed_at !== null || row.pet_archived_at !== null) throw notFound();
+  return checkVersion(row, version);
+}
+
+function checkVersion(row: Row, version: number): Row {
   if (row.version !== version) throw conflict(STALE_MESSAGE, toAttachment(row));
   return row;
 }
@@ -564,7 +575,7 @@ export function createAttachmentRepository(
       return db.write(['file_assets', 'change_log'], async (c) => {
         const row = await c.get<Row>(`${SELECT_ROW} AND a.id = ?`, [ownerId, id]);
         if (row?.removed_at) return null;
-        checkChangeable(row, version);
+        checkRemovable(row, version);
         await c.run(
           `UPDATE file_assets SET removed_at = ?, version = version + 1, updated_at = ?
            WHERE owner_id = ? AND id = ?`,
