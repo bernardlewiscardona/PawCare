@@ -127,6 +127,11 @@ prescriberName?, startsOn?, endsOn?, scheduleMode?, dailyTimes?, stoppedAt?, con
     re-validate (`invalidated_at = NULL`) the unlogged, invalidated dose row of this prescription at
     that instant, the one with the highest `schedule_version` if there are several. No row is
     inserted. As needed or Manual after the correction → nothing is restored.
+  - A stopped prescription keeps its zone while stopped (`followOwnerZone` skips it), so the
+    instants match the rows the Stop cancelled even if the owner's zone changed meanwhile. The undo
+    then moves a following prescription to the owner's zone in the same write (`timeZone` in the
+    log). The window ends at the last stored cancelled dose when that is before now, since doses
+    only ever existed about 14 days ahead. (Added after the final review, 11 Dec 2026.)
   - Future doses (after now) are left to the reminder pass, which creates them for the new
     `schedule_version`.
   - "Now" is `deps.now()`, read once per call. The window is closed at both ends: Stop cancelled
@@ -141,10 +146,12 @@ prescriberName?, startsOn?, endsOn?, scheduleMode?, dailyTimes?, stoppedAt?, con
 - **Schedule version:** `schedule_version + 1` when `startsOn`, `endsOn`, `scheduleMode`,
   `dailyTimes` or `stoppedAt` changes (5 Dec 2026 rule). Text fields alone don't bump it.
 - **Past doses stay** (chosen by the user): a correction never invalidates a dose at or before now.
-  Future unlogged doses that no longer fit are invalidated by the reminder pass, as today. They
-  stay in the prescription's dose list and can still be logged; Care Due keeps showing them as
-  overdue while the schedule stays fixed daily (its query only reads fixed-daily prescriptions, so
-  after a switch to As needed or Manual they leave Care Due but stay in the dose list).
+  Future unlogged doses that no longer fit are invalidated by the reminder pass, as today. Past
+  ones stay in the prescription's dose list and can still be logged. Care Due keeps showing them as
+  overdue only while the prescription is fixed daily and Active (its query reads fixed-daily
+  prescriptions and drops Planned and Ended ones), so a switch to As needed or Manual, a start moved
+  into the future or an end moved into the past takes them off Care Due; they stay in the dose list.
+  (Corrected after the final review, 11 Dec 2026.)
 - `startsOn` is written to `care_records.occurrence_date` in the same write (7 Dec 2026).
 - Daily times: delete the removed `prescription_times` rows, insert the new ones, keep the rest.
 - Nothing changed: return the record as it is (no version bump, no log) when `version` matches,

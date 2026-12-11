@@ -283,6 +283,19 @@ describe('prescriptions.update: warnings, lifecycle and refusals', () => {
     expect(archived.code).toBe('NOT_FOUND');
   });
 
+  it('reads the clock once per save', async () => {
+    const t = await setup();
+    const p = await t.seeded();
+    let tick = 0;
+    const ticking = () => new Date(Date.parse(NOW) + 1000 * tick++);
+    const repo = createPrescriptionRepository(t.db, { ...t.deps, now: ticking }, t.ownerId);
+    const updated = await repo.update({ id: p.id, version: 1, doseInstructions: 'Half a tablet' });
+    expect(updated.updatedAt).toBe(NOW);
+    const first = tick;
+    const voided = await repo.void({ id: p.id, version: 2, reason: 'Wrong pet' });
+    expect(voided.voidedAt).toBe(new Date(Date.parse(NOW) + 1000 * first).toISOString());
+  });
+
   it('refuses a bad shape', async () => {
     const t = await setup();
     const p = await t.seeded();
