@@ -23,8 +23,6 @@ import type {
 } from '../types';
 import { REMINDERS_OFF_SQL, readBlockingVisits, suppressPetReminders } from './pet-archive';
 
-/** Every pet read: the row plus the derived `reminders_off` (PF-04). */
-const PET = `SELECT p.*, ${REMINDERS_OFF_SQL} AS reminders_off`;
 import {
   DATE_NEEDS_WEIGHT,
   ESTIMATE_NEEDS_DATE,
@@ -35,6 +33,9 @@ import {
 } from './pet-fields';
 import { parseCreatePetInput, parsePetVersionInput, parseUpdatePetInput } from './pet-input';
 import { mergePetUpdate } from './pet-update';
+
+/** Every pet read: the row plus the derived `reminders_off` (PF-04). */
+const PET = `SELECT p.*, ${REMINDERS_OFF_SQL} AS reminders_off`;
 
 const SETUP_MESSAGE = 'Finish setting up your profile before adding a pet.';
 const CONFLICT_MESSAGE = 'This pet was changed elsewhere. Review the latest version and try again.';
