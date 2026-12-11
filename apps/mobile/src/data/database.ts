@@ -19,6 +19,8 @@ export type TableName =
   | 'dose_logs'
   | 'custom_reminders'
   | 'appointments'
+  | 'file_assets'
+  | 'attachments'
   | 'change_log';
 
 export interface Database {

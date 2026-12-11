@@ -10,7 +10,9 @@ export interface ChangeEntry {
     | 'reminder_preferences'
     | 'dose_log'
     | 'custom_reminder'
-    | 'reminder_occurrence';
+    | 'reminder_occurrence'
+    | 'file_asset'
+    | 'attachment';
   entityId: string;
   entityVersion: number;
   action: string;
