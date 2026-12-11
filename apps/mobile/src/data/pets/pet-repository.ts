@@ -21,7 +21,12 @@ import type {
   RestorePetInput,
   UpdatePetInput,
 } from '../types';
-import { REMINDERS_OFF_SQL, readBlockingVisits, suppressPetReminders } from './pet-archive';
+import {
+  REMINDERS_OFF_SQL,
+  readBlockingVisits,
+  resumePetReminders,
+  suppressPetReminders,
+} from './pet-archive';
 
 import {
   DATE_NEEDS_WEIGHT,
@@ -60,6 +65,14 @@ export interface PetRepository {
   archive(input: ArchivePetInput): Promise<Pet>;
   /** PF-04: restores an archived pet; an active one is returned as stored. Reminders stay off. */
   restore(input: RestorePetInput): Promise<Pet>;
+  /**
+   * PF-04: the owner's "Turn reminders back on" for an active pet: every reminder an archive turned
+   * off starts again as a new schedule version, future reminders only (a vaccine reminder that fell
+   * during the archive arrives late while its due date is ahead). A custom reminder the owner
+   * switched off stays off. Nothing turned off → the pet as stored. Archived, unknown, malformed or
+   * another owner's → `NOT_FOUND`. No `version`: it changes no pet field.
+   */
+  resumeReminders(id: string): Promise<Pet>;
 }
 
 /** Validated pet fields, before defaults. The weight is kilograms, as in the API. */
@@ -337,6 +350,30 @@ export function createPetRepository(db: Database, deps: DataDeps, ownerId: strin
         await setArchivedAt(c, row, null, 'pet.restored', now.toISOString());
         return toPet((await readOwnedPet(c, ownerId, row.id))!);
       });
+    },
+
+    async resumeReminders(id) {
+      // Declaring `pets` starts a reminder pass (the runner takes a write of schedules alone for
+      // its own) and refreshes screens showing `remindersOff`.
+      return db.write(
+        ['pets', 'reminder_schedules', 'reminder_occurrences', 'change_log'],
+        async (c) => {
+          const row = await readActivePet(c, ownerId, id);
+          if (!row) throw notFound();
+          const at = deps.now().toISOString();
+          const resumed = await resumePetReminders(c, ownerId, row.id, at);
+          if (resumed === 0) return toPet(row);
+          await recordChange(c, deps, {
+            ownerId,
+            entityType: 'pet',
+            entityId: row.id,
+            entityVersion: row.version,
+            action: 'pet.reminders_resumed',
+            fields: ['remindersOff'],
+          });
+          return toPet((await readActivePet(c, ownerId, row.id))!);
+        },
+      );
     },
 
     async get(id) {

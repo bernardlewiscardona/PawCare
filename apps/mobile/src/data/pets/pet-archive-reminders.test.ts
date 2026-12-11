@@ -1,79 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { Database } from '../database';
-import { FIRST, LATER, NOW, setup } from './archive-fixture';
-
-/** Every reminder schedule whose source belongs to the pet. */
-const schedulesOf = (db: Database, petId: string) =>
-  db.read((c) =>
-    c.all<{
-      id: string;
-      kind: string;
-      source_id: string;
-      suppressed_by_archive: number;
-      schedule_version: number;
-    }>(
-      `SELECT s.id, COALESCE(s.care_record_kind, 'CUSTOM') AS kind,
-              COALESCE(s.care_record_id, s.custom_reminder_id) AS source_id,
-              s.suppressed_by_archive, s.schedule_version
-         FROM reminder_schedules s
-         LEFT JOIN care_records r ON r.owner_id = s.owner_id AND r.id = s.care_record_id
-         LEFT JOIN custom_reminders cr ON cr.owner_id = s.owner_id AND cr.id = s.custom_reminder_id
-        WHERE COALESCE(r.pet_id, cr.pet_id) = ?
-        ORDER BY kind, s.id`,
-      [petId],
-    ),
-  );
-
-/** Valid (not cancelled) doses of a prescription after `iso`. */
-const validDosesAfter = (db: Database, prescriptionId: string, iso: string) =>
-  db.read((c) =>
-    c.all<{ scheduled_at_utc: string }>(
-      `SELECT scheduled_at_utc FROM dose_occurrences
-        WHERE prescription_id = ? AND invalidated_at IS NULL AND scheduled_at_utc > ?`,
-      [prescriptionId, iso],
-    ),
-  );
-
-const occurrencesOf = (db: Database, scheduleIds: string[]) =>
-  db.read((c) =>
-    c.all<{ schedule_id: string; state: string; trigger_at_utc: string }>(
-      `SELECT schedule_id, state, trigger_at_utc FROM reminder_occurrences
-        WHERE schedule_id IN (${scheduleIds.map(() => '?').join(', ') || 'NULL'})
-        ORDER BY trigger_at_utc`,
-      scheduleIds,
-    ),
-  );
-
-/** A pet with one source of each kind, planned by a pass at `FIRST`. */
-async function withSources() {
-  const t = await setup();
-  const { pet } = t;
-  const vaccination = await t.vaccines.create({
-    petId: pet.id,
-    vaccineName: 'Rabies',
-    administeredOn: '2026-11-20',
-    nextDueOn: '2026-12-15',
-  });
-  const prescription = await t.prescriptions.create({
-    petId: pet.id,
-    medicationName: 'Apoquel 16 mg',
-    doseInstructions: '1 tablet with food',
-    startsOn: '2026-12-01',
-    scheduleMode: 'FIXED_DAILY',
-    dailyTimes: ['08:00', '20:00'],
-  });
-  const custom = await t.customReminders.create({
-    petId: pet.id,
-    title: 'Brush teeth',
-    startDate: '2026-12-04',
-    startTime: '09:00',
-    recurrence: 'DAILY',
-  });
-  // Its reminder (24 hours before, 12:00 on 3 Dec Manila) is still ahead at FIRST.
-  const visit = await t.visit({ startDate: '2026-12-04', startTime: '12:00' });
-  await t.remindersAt(FIRST).reconcile();
-  return { ...t, vaccination, prescription, custom, visit };
-}
+import {
+  FIRST,
+  LATER,
+  NOW,
+  occurrencesOf,
+  schedulesOf,
+  setup,
+  validDosesAfter,
+  withSources,
+} from './archive-fixture';
 
 describe('archive turns reminders off', () => {
   it('flags every schedule of the pet, including one with nothing waiting', async () => {

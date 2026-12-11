@@ -173,8 +173,10 @@ notifications wait for the next timer), and it refreshes screens showing `remind
    schedule_version + 1, version = version + 1, updated_at = now`. Its `SUPPRESSED` occurrences
    become `CANCELED`, so their keys can be planned again:
    - vaccine and prescription schedules: all of them, past included. A vaccine reminder whose time
-     passed while the pet was archived, for a due date still ahead, then arrives at once by the
-     existing late-reminder rule (`vaccine-source.ts`); a past dose gets nothing (prescriptions have
+     passed while the pet was archived, for a due date still ahead, then arrives late by the
+     existing rule (`vaccine-source.ts`): at the next date-only delivery time (09:00 owner time by
+     default), or at once if that would fall after the due date (corrected during implementation,
+     11 Dec 2026; the draft said "at once"); a past dose gets nothing (prescriptions have
      no late reminder). My call: an owner who turns reminders back on expects one for a vaccination
      that is still coming up.
    - custom schedules: only those with a trigger after now, as `customReminders.setEnabled` does,
