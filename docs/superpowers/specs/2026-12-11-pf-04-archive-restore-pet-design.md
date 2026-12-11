@@ -170,8 +170,11 @@ notifications wait for the next timer), and it refreshes screens showing `remind
    pet can't start; restore first).
 2. No flagged schedule for the pet → return the pet unchanged (a retry after success).
 3. For each flagged schedule of the pet: `suppressed_by_archive = 0, schedule_version =
-   schedule_version + 1, version = version + 1, updated_at = now`. Its `SUPPRESSED` occurrences
-   become `CANCELED`, so their keys can be planned again:
+   schedule_version + 1, version = version + 1, updated_at = now`. Its occurrences suppressed
+   since the archive (`updated_at` at or after the schedule's `updated_at` while flagged, which is
+   when it was turned off) become `CANCELED`, so their keys can be planned again; a reminder given up
+   before the archive (for example by the 24-hour outage rule) stays given up (added after the final
+   review, 11 Dec 2026):
    - vaccine and prescription schedules: all of them, past included. A vaccine reminder whose time
      passed while the pet was archived, for a due date still ahead, then arrives late by the
      existing rule (`vaccine-source.ts`): at the next date-only delivery time (09:00 owner time by
