@@ -20,8 +20,13 @@ import type {
   AttachmentRecordKind,
   AttachmentState,
   RemoveAttachmentInput,
+  RetryAttachmentInput,
 } from '../types';
-import { parseAttachInput, parseRemoveAttachmentInput } from './attachment-input';
+import {
+  parseAttachInput,
+  parseRemoveAttachmentInput,
+  parseRetryAttachmentInput,
+} from './attachment-input';
 import { CHUNK_BYTES, FILES_KEY_NAME, createEncryptor } from './file-cipher';
 import type { AttachmentFiles, ByteReader, ByteWriter } from './files';
 
@@ -29,6 +34,7 @@ export const LIMIT_MESSAGE = 'A record can hold up to 5 files. Remove one to add
 export const VOIDED_MESSAGE = "This record was voided. Files can't be added or changed.";
 export const STALE_MESSAGE =
   'This file was changed elsewhere. Review the latest version and try again.';
+export const RETRY_MESSAGE = "Only a file that couldn't be added can be tried again.";
 const SOURCE_MESSAGE = "This file can't be read. Choose it again.";
 
 const ATTACHABLE: readonly string[] = ['MEDICAL', 'VACCINE', 'PRESCRIPTION'];
@@ -55,6 +61,13 @@ export interface AttachmentRepository {
    * the owner removed it meanwhile. The source is discarded if it is a picker's copy in the cache.
    */
   attach(input: AttachInput, options?: AttachOptions): Promise<Attachment | null>;
+  /**
+   * Takes a FAILED file in again from `sourceUri` (the picker's copy was discarded after the last
+   * attempt, so the screen gives it again), optionally under a new `name`; `version` + 1. Same
+   * outcomes as `attach`. Errors: shape → `NOT_FOUND` (unknown, removed, archived pet) →
+   * `CONFLICT` (voided record, stale `version`, a file not FAILED) → `name` → `sourceUri`.
+   */
+  retry(input: RetryAttachmentInput, options?: AttachOptions): Promise<Attachment | null>;
   /**
    * Removes a file in any state: it leaves `get`, `listForRecord` and `open` for good, and frees
    * its place; its encrypted bytes stay until account deletion (FN-02). Stale `version` →
@@ -167,6 +180,14 @@ async function readAttachableRecord(
   return { kind: row.kind as AttachmentRecordKind };
 }
 
+/** The owner's file whose record can still change, or throws `NOT_FOUND` / `CONFLICT`. */
+function checkChangeable(row: Row | undefined, version: number): Row {
+  if (!row || row.removed_at !== null || row.pet_archived_at !== null) throw notFound();
+  if (row.record_status === 'VOIDED') throw conflict(VOIDED_MESSAGE, toAttachment(row));
+  if (row.version !== version) throw conflict(STALE_MESSAGE, toAttachment(row));
+  return row;
+}
+
 interface Job {
   attachmentId: string;
   assetId: string;
@@ -249,6 +270,18 @@ export function createAttachmentRepository(
       ),
     );
     return row !== undefined && row.removed_at === null && row.version === job.version;
+  }
+
+  /** The file as the owner now sees it, or `null` if it was removed or retried meanwhile. */
+  async function current(job: Job): Promise<Attachment | null> {
+    const row = await readRow(job.attachmentId);
+    return row && row.removed_at === null && row.version === job.version ? toAttachment(row) : null;
+  }
+
+  /** A file rejected for its size is never read: discard the picker's copy and return it. */
+  async function finishRejectedForSize(job: Job): Promise<Attachment | null> {
+    await files.discardSource(job.sourceUri).catch(() => undefined);
+    return current(job);
   }
 
   /** Reads, checks and encrypts the source; every outcome after this point is a state. */
@@ -398,11 +431,72 @@ export function createAttachmentRepository(
         size,
         sourceUri: input.sourceUri,
       };
-      if (sizeRejected) {
-        await files.discardSource(input.sourceUri).catch(() => undefined);
-        const row = await readRow(attachmentId);
-        return row && row.removed_at === null ? toAttachment(row) : null;
+      if (sizeRejected) return finishRejectedForSize(job);
+      return takeIn(job, options);
+    },
+
+    async retry(raw, options = {}) {
+      const input = parseRetryAttachmentInput(raw);
+      const checkRetry = (row: Row | undefined) => {
+        const current = checkChangeable(row, input.version);
+        if (current.scan_status !== 'FAILED') throw conflict(RETRY_MESSAGE, toAttachment(current));
+        return current;
+      };
+      checkRetry(await readRow(input.id));
+      let name: string | undefined;
+      if (input.name !== undefined) {
+        const normalized = normalizeAttachmentName(input.name);
+        if (isRuleError(normalized)) throw validationFailed({ name: [normalized.error] });
+        name = normalized;
       }
+      let size: number;
+      try {
+        size = await files.sourceSize(input.sourceUri);
+      } catch {
+        throw validationFailed({ sourceUri: [SOURCE_MESSAGE] });
+      }
+      const sizeRejected = size <= 0 || size > MAX_ATTACHMENT_BYTES;
+      const at = deps.now().toISOString();
+      const version = input.version + 1;
+      const row = await db.write(['file_assets', 'change_log'], async (c) => {
+        const current = checkRetry(
+          await c.get<Row>(`${SELECT_ROW} AND a.id = ?`, [ownerId, input.id]),
+        );
+        await c.run(
+          `UPDATE file_assets
+           SET scan_status = ?, reject_reason = ?, mime_type = NULL, size_bytes = ?,
+             original_name = COALESCE(?, original_name), version = ?, updated_at = ?
+           WHERE owner_id = ? AND id = ?`,
+          [
+            sizeRejected ? 'REJECTED' : 'PENDING_UPLOAD',
+            sizeRejected ? 'SIZE' : null,
+            Math.max(size, 0),
+            name ?? null,
+            version,
+            at,
+            ownerId,
+            current.file_asset_id,
+          ],
+        );
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'file_asset',
+          entityId: current.file_asset_id,
+          entityVersion: version,
+          action: 'file_asset.retried',
+          fields: ['scan_status', 'version'],
+        });
+        return current;
+      });
+      const job: Job = {
+        attachmentId: row.id,
+        assetId: row.file_asset_id,
+        storageKey: row.storage_key,
+        version,
+        size,
+        sourceUri: input.sourceUri,
+      };
+      if (sizeRejected) return finishRejectedForSize(job);
       return takeIn(job, options);
     },
 
@@ -412,20 +506,17 @@ export function createAttachmentRepository(
       const at = deps.now().toISOString();
       return db.write(['file_assets', 'change_log'], async (c) => {
         const row = await c.get<Row>(`${SELECT_ROW} AND a.id = ?`, [ownerId, id]);
-        if (!row) throw notFound();
-        if (row.removed_at !== null) return null;
-        if (row.pet_archived_at !== null) throw notFound();
-        if (row.record_status === 'VOIDED') throw conflict(VOIDED_MESSAGE, toAttachment(row));
-        if (row.version !== version) throw conflict(STALE_MESSAGE, toAttachment(row));
+        if (row?.removed_at) return null;
+        checkChangeable(row, version);
         await c.run(
           `UPDATE file_assets SET removed_at = ?, version = version + 1, updated_at = ?
            WHERE owner_id = ? AND id = ?`,
-          [at, at, ownerId, row.file_asset_id],
+          [at, at, ownerId, row!.file_asset_id],
         );
         await recordChange(c, deps, {
           ownerId,
           entityType: 'file_asset',
-          entityId: row.file_asset_id,
+          entityId: row!.file_asset_id,
           entityVersion: version + 1,
           action: 'file_asset.removed',
           fields: ['removed_at', 'version'],

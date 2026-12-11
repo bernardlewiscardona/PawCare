@@ -53,5 +53,16 @@ export async function attachmentSetup() {
         'SELECT entity_type, action, fields, entity_version FROM change_log ORDER BY rowid',
       ),
     );
-  return { ...data, pet, medical, vaccine, prescription, source, attach, logs };
+  // `medical` is the event; the repository stays reachable as `medicalRepo`.
+  return {
+    ...data,
+    medicalRepo: data.medical,
+    pet,
+    medical,
+    vaccine,
+    prescription,
+    source,
+    attach,
+    logs,
+  };
 }
