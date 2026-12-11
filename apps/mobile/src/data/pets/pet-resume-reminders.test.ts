@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createCareDueRepository } from '../care-due/care-due-repository';
 import { addOtherOwnerPet } from '../testing/test-data';
 import {
   FIRST,
@@ -81,6 +82,85 @@ describe('pets.resumeReminders', () => {
     );
     // Late, at the next date-only delivery time: 09:00 on 11 Dec in Manila.
     expect(rows).toEqual([{ state: 'PENDING', trigger_at_utc: '2026-12-11T01:00:00.000Z' }]);
+  });
+
+  it('shows overdue care after a restore and sends no reminder for it', async () => {
+    const t = await setup();
+    await t.vaccines.create({
+      petId: t.pet.id,
+      vaccineName: 'Rabies',
+      administeredOn: '2026-11-20',
+      nextDueOn: '2026-12-07',
+    });
+    await t.remindersAt(FIRST).reconcile();
+    await archiveAndRestore(t);
+
+    const careDue = createCareDueRepository(
+      t.db,
+      { ...t.deps, now: () => new Date(LATER) },
+      t.ownerId,
+    );
+    expect((await careDue.list({ petId: t.pet.id })).data).toMatchObject([
+      { kind: 'VACCINE_DUE', group: 'OVERDUE', petId: t.pet.id },
+    ]);
+    await t.petsAt(LATER).resumeReminders(t.pet.id);
+    await t.remindersAt(LATER).reconcile();
+
+    const [schedule] = await schedulesOf(t.db, t.pet.id);
+    const live = (await occurrencesOf(t.db, [schedule.id])).filter(
+      (r) => r.state === 'PENDING' || r.state === 'AVAILABLE',
+    );
+    expect(live).toEqual([]);
+  });
+
+  it('does not bring back a vaccine reminder given up before the archive', async () => {
+    const t = await setup();
+    await t.vaccines.create({
+      petId: t.pet.id,
+      vaccineName: 'Rabies',
+      administeredOn: '2026-11-20',
+      nextDueOn: '2026-12-15',
+    });
+    await t.remindersAt(FIRST).reconcile();
+    // The phone was off: 26 hours after its 09:00 trigger on 8 Dec the pass gives the reminder up.
+    const offline = '2026-12-09T03:00:00.000Z';
+    await t.remindersAt(offline).reconcile();
+    const [schedule] = await schedulesOf(t.db, t.pet.id);
+    expect(await occurrencesOf(t.db, [schedule.id])).toMatchObject([{ state: 'SUPPRESSED' }]);
+    const archiveAt = '2026-12-09T04:00:00.000Z';
+    const pet = await t.petsAt(archiveAt).get(t.pet.id);
+    const archived = await t.petsAt(archiveAt).archive({ id: pet.id, version: pet.version });
+    await t.remindersAt(archiveAt).reconcile();
+    await t.petsAt(LATER).restore({ id: pet.id, version: archived.version });
+
+    await t.petsAt(LATER).resumeReminders(t.pet.id);
+    await t.remindersAt(LATER).reconcile();
+
+    const rows = await occurrencesOf(t.db, [schedule.id]);
+    expect(rows.filter((r) => r.state === 'PENDING' || r.state === 'AVAILABLE')).toEqual([]);
+  });
+
+  it('never repeats a reminder when no pass ran between the archive and the resume', async () => {
+    for (const resumeAt of [NOW, LATER]) {
+      const t = await withSources();
+      await t.appointmentsAt(NOW).cancel({ id: t.visit.id, version: t.visit.version });
+      const pet = await t.petsAt().get(t.pet.id);
+      const archived = await t.petsAt().archive({ id: pet.id, version: pet.version });
+      await t.petsAt(resumeAt).restore({ id: pet.id, version: archived.version });
+
+      await t.petsAt(resumeAt).resumeReminders(t.pet.id);
+      await t.remindersAt(resumeAt).reconcile();
+      await t.remindersAt('2026-12-30T02:00:00.000Z').reconcile();
+
+      const repeated = await t.db.read((c) =>
+        c.all(
+          `SELECT schedule_id, occurrence_key FROM reminder_occurrences
+            WHERE state IN ('PENDING', 'AVAILABLE')
+            GROUP BY schedule_id, occurrence_key HAVING count(*) > 1`,
+        ),
+      );
+      expect(repeated).toEqual([]);
+    }
   });
 
   it('creates only future dose and custom reminders on the next pass', async () => {
