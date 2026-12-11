@@ -114,6 +114,9 @@ importers:
       '@expo-google-fonts/lexend':
         specifier: ^0.4.1
         version: 0.4.1
+      '@noble/ciphers':
+        specifier: ^2.5.0
+        version: 2.5.0
       '@pawcare/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -1249,6 +1252,10 @@ packages:
         optional: true
       '@nestjs/platform-express':
         optional: true
+
+  '@noble/ciphers@2.5.0':
+    resolution: {integrity: sha512-8GB6VZwFrAex77/Mu3UBHhoTKxod8lc0yXxoGyhhyp9uXDLBVE4LoIQCJyOcQInmU7s7GcT0jqa3Vm7aTu7Xww==}
+    engines: {node: '>= 20.19.0'}
 
   '@noble/hashes@1.8.0':
     resolution: {integrity: sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==}
@@ -7106,6 +7113,8 @@ snapshots:
       tslib: 2.9.1
     optionalDependencies:
       '@nestjs/platform-express': 12.5.1(@nestjs/common@12.5.1(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.5.1)(rxjs@7.8.2)
+
+  '@noble/ciphers@2.5.0': {}
 
   '@noble/hashes@1.8.0': {}
 
