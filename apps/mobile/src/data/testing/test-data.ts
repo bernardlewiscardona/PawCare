@@ -35,6 +35,11 @@ import {
   createAppointmentRepository,
   type AppointmentRepository,
 } from '../appointments/appointment-repository';
+import {
+  createAttachmentRepository,
+  type AttachmentRepository,
+} from '../attachments/attachment-repository';
+import { createMemoryFiles, type MemoryFiles } from './memory-files';
 import { openNodeConnection } from './node-sqlite';
 
 export async function openTestData(options: { now?: Date } = {}): Promise<{
@@ -53,6 +58,8 @@ export async function openTestData(options: { now?: Date } = {}): Promise<{
   customReminders: CustomReminderRepository;
   inbox: InboxRepository;
   appointments: AppointmentRepository;
+  attachments: AttachmentRepository;
+  files: MemoryFiles;
   ownerId: string;
 }> {
   const db = createDatabase(openNodeConnection());
@@ -65,6 +72,7 @@ export async function openTestData(options: { now?: Date } = {}): Promise<{
   const ownerId = await db.write(['owners', 'reminder_preferences', 'change_log'], (c) =>
     ensureOwner(c, deps),
   );
+  const files = createMemoryFiles();
   return {
     db,
     deps,
@@ -81,6 +89,8 @@ export async function openTestData(options: { now?: Date } = {}): Promise<{
     customReminders: createCustomReminderRepository(db, deps, ownerId),
     inbox: createInboxRepository(db, deps, ownerId),
     appointments: createAppointmentRepository(db, deps, ownerId),
+    attachments: createAttachmentRepository(db, deps, ownerId, files),
+    files,
     ownerId,
   };
 }

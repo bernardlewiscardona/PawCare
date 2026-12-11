@@ -1,6 +1,8 @@
 import type {
+  AttachmentMimeType,
   CareDueGroup,
   DoseLogStatus,
+  FileRejectReason,
   PrescriptionLifecycle,
   ScheduleMode,
   StopTimeInput,
@@ -820,4 +822,61 @@ export interface AppointmentListItem extends Appointment {
 export interface AppointmentPage {
   data: AppointmentListItem[];
   nextCursor: string | null;
+}
+
+/**
+ * MR-02: where an attached file is. `ADDING` while its bytes are taken in, `CHECKING` while its
+ * structure is checked, `READY` once it can be opened. `REJECTED` files (wrong type or size, or
+ * damaged) and `FAILED` ones (couldn't be read or stored) stay listed until removed.
+ */
+export type AttachmentState = 'ADDING' | 'CHECKING' | 'READY' | 'REJECTED' | 'FAILED';
+export type AttachmentRecordKind = 'MEDICAL' | 'VACCINE' | 'PRESCRIPTION';
+
+export interface Attachment {
+  id: string;
+  recordId: string;
+  recordKind: AttachmentRecordKind;
+  /** As the owner's file was named; show it, never log it. */
+  name: string;
+  /** Detected from the bytes once checked; `null` before, and for a file of the wrong type. */
+  mimeType: AttachmentMimeType | null;
+  sizeBytes: number;
+  state: AttachmentState;
+  rejectReason: FileRejectReason | null;
+  createdAt: string;
+  /** Changes only on the owner's actions (attach, retry, remove), never while a file is checked. */
+  version: number;
+}
+
+export interface AttachInput {
+  recordId: string;
+  /** A `file://` URI the pickers gave; a copy inside the app's cache is deleted once taken in. */
+  sourceUri: string;
+  name: string;
+}
+
+export interface RetryAttachmentInput {
+  id: string;
+  version: number;
+  sourceUri: string;
+  name?: string;
+}
+
+export interface RemoveAttachmentInput {
+  id: string;
+  version: number;
+}
+
+export interface AttachOptions {
+  /** Called after each chunk with the share of the file taken in, ending at 1. */
+  onProgress?(fraction: number): void;
+}
+
+export interface OpenedAttachment {
+  /** A decrypted copy in the app's cache, for the in-app viewer only. */
+  uri: string;
+  mimeType: AttachmentMimeType;
+  name: string;
+  /** Deletes the copy; call it when the viewer closes. */
+  close(): Promise<void>;
 }
