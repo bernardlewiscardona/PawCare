@@ -66,3 +66,41 @@ export async function addOtherOwnerItem(db: Database) {
   });
   return { ...other, itemId };
 }
+
+/**
+ * Tests only: adds a batch with a RESTOCK transaction and its entry straight to the database, so
+ * reads can be tested apart from `restock`. Returns the batch ID.
+ */
+export async function addBatch(
+  db: Database,
+  ownerId: string,
+  itemId: string,
+  options: {
+    quantityMilli: number;
+    batchLabel?: string;
+    expiresOn?: string;
+    createdAt?: string;
+  },
+): Promise<string> {
+  const at = options.createdAt ?? NOW.toISOString();
+  const batchId = crypto.randomUUID();
+  const txId = crypto.randomUUID();
+  await db.write(['stock_batches', 'stock_transactions', 'stock_entries'], async (c) => {
+    await c.run(
+      `INSERT INTO stock_batches (id, owner_id, item_id, batch_label, expires_on, created_at,
+         updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [batchId, ownerId, itemId, options.batchLabel ?? null, options.expiresOn ?? null, at, at],
+    );
+    await c.run(
+      `INSERT INTO stock_transactions (id, owner_id, item_id, type, request_key, recorded_at)
+       VALUES (?, ?, ?, 'RESTOCK', ?, ?)`,
+      [txId, ownerId, itemId, txId, at],
+    );
+    await c.run(
+      `INSERT INTO stock_entries (id, owner_id, item_id, transaction_id, transaction_type, batch_id,
+         signed_quantity_milli) VALUES (?, ?, ?, ?, 'RESTOCK', ?, ?)`,
+      [crypto.randomUUID(), ownerId, itemId, txId, batchId, options.quantityMilli],
+    );
+  });
+  return batchId;
+}

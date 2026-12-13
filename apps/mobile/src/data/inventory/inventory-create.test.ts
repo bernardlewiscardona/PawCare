@@ -46,11 +46,23 @@ describe('inventory: create', () => {
         { id: rex.id, name: 'Rex', archived: false },
       ],
       physicalQuantity: 1250.5,
+      usableQuantity: 1250.5,
       version: 1,
       createdAt: NOW.toISOString(),
       updatedAt: NOW.toISOString(),
     });
-    expect(await inventory.get(item.id)).toEqual(item);
+    expect(await inventory.get(item.id)).toEqual({
+      ...item,
+      batches: [
+        {
+          id: expect.any(String),
+          batchLabel: null,
+          expiresOn: null,
+          remainingQuantity: 1250.5,
+          status: 'UNKNOWN_EXPIRY',
+        },
+      ],
+    });
 
     const ledger = await db.read(async (c) => ({
       batches: await c.all(
