@@ -47,7 +47,10 @@ describe('inbox: supply reminders (RM-02-IN)', () => {
     await t.pass(START);
     await t.pass(plus(SUPPLY_FIRES, 1));
     expect((await t.inboxAt(LATER).list()).data).toMatchObject([
-      { kind: 'INVENTORY', stockAlert: { type: 'EXPIRING', itemId: item.id, expiresOn: '2026-12-08' } },
+      {
+        kind: 'INVENTORY',
+        stockAlert: { type: 'EXPIRING', itemId: item.id, expiresOn: '2026-12-08' },
+      },
     ]);
   });
 

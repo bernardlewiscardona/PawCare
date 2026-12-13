@@ -166,9 +166,7 @@ export async function setupInbox() {
     );
 
   /** Heartworm chews, 1 piece against a threshold of 2 (low from creation), planned at START. */
-  const addLowSupply = async (
-    extra: Partial<Parameters<typeof data.inventory.create>[0]> = {},
-  ) => {
+  const addLowSupply = async (extra: Partial<Parameters<typeof data.inventory.create>[0]> = {}) => {
     const item = await data.inventory.create({
       name: 'Heartworm chews',
       category: 'MEDICATION',
