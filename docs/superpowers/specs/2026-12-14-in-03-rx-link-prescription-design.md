@@ -37,7 +37,7 @@ use sheet).
 
 ## Design
 
-No migration. `prescriptions.inventory_item_id` (0007) exists, and 0015's triggers already refuse
+No data migration (an index came later; see Found in review). `prescriptions.inventory_item_id` (0007) exists, and 0015's triggers already refuse
 another owner's item.
 
 - **Contract.**
@@ -83,3 +83,10 @@ another owner's item.
 
 - Where the item check sits in `update`: around `readForChange`, keeping the error order above.
 - Test names and fixtures, reusing `inventory-test-setup.ts` and the prescription `edit-fixture.ts`.
+
+## Found in review
+
+The final review found that no index covers the item detail's list of linked prescriptions, which runs on
+every inventory read and write. Migration 0016 adds `prescriptions_owner_id_inventory_item_id_idx`
+on `(owner_id, inventory_item_id)`, the same name and columns as the PostgreSQL baseline. It is an
+index only; no data or rule changes.
