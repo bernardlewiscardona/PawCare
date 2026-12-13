@@ -881,6 +881,7 @@ export interface OpenedAttachment {
   close(): Promise<void>;
 }
 
+export type BatchExpiryStatus = 'USABLE' | 'EXPIRED' | 'UNKNOWN_EXPIRY';
 export type InventoryCategory = 'FOOD' | 'MEDICATION' | 'SUPPLEMENT' | 'SUPPLY';
 export type InventoryUnit = 'PIECE' | 'TABLET' | 'CAPSULE' | 'SACHET' | 'GRAM' | 'MILLILITER';
 
@@ -899,11 +900,32 @@ export interface InventoryItem {
   unit: InventoryUnit;
   /** Sorted by name, then ID. */
   pets: InventoryPetLink[];
-  /** The sum of every batch, expired included. Usable quantity arrives with IN-02. */
+  /** The sum of every batch, expired included. */
   physicalQuantity: number;
+  /** The sum of the batches that haven't expired; Unknown expiry counts as usable (IN-02). */
+  usableQuantity: number;
   version: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/**
+ * A batch with stock left (IN-02). `status` is derived when read, from the owner's local date: a
+ * batch expires at the start of the day after `expiresOn`. `UNKNOWN_EXPIRY` counts as usable,
+ * without implying the supply is safe.
+ */
+export interface StockBatch {
+  id: string;
+  batchLabel: string | null;
+  /** YYYY-MM-DD, or `null` when unknown. */
+  expiresOn: string | null;
+  remainingQuantity: number;
+  status: BatchExpiryStatus;
+}
+
+/** An item with its batches: earliest expiry first, unknown last, then created, then ID. */
+export interface InventoryItemDetail extends InventoryItem {
+  batches: StockBatch[];
 }
 
 export interface CreateInventoryItemInput {

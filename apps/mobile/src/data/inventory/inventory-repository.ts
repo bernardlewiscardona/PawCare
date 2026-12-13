@@ -1,8 +1,10 @@
 import {
   INVENTORY_CATEGORIES,
   INVENTORY_UNITS,
+  batchExpiryStatus,
   fromMilli,
   isRuleError,
+  localDate,
   normalizeItemName,
   toMilli,
   type FieldErrors,
@@ -19,6 +21,7 @@ import type {
   CreateInventoryItemInput,
   InventoryCategory,
   InventoryItem,
+  InventoryItemDetail,
   InventoryListQuery,
   InventoryPage,
   InventoryPetLink,
@@ -49,8 +52,11 @@ export interface InventoryRepository {
    * owner's or archived (`NOT_FOUND`), then every field error together (`VALIDATION_FAILED`).
    */
   create(input: CreateInventoryItemInput): Promise<InventoryItem>;
-  /** Unknown, malformed or another owner's → `NOT_FOUND`. */
-  get(id: string): Promise<InventoryItem>;
+  /**
+   * The item with its batches that have stock left, each with its expiry status for the owner's
+   * local date (IN-02). Unknown, malformed or another owner's → `NOT_FOUND`.
+   */
+  get(id: string): Promise<InventoryItemDetail>;
   /**
    * Changes the name, category and pet links (`petIds` replaces the set). The unit never changes:
    * the same unit counts as no change, another is a field error. Nothing changed returns the item
@@ -75,12 +81,20 @@ interface ItemRow {
   created_at: string;
   updated_at: string;
   physical_milli: number;
+  usable_milli: number;
 }
 
+/**
+ * Its one parameter is the owner's local date: a batch dated before it has expired (IN-02), so
+ * it counts in the physical quantity but not the usable one.
+ */
 const SELECT_ITEM = `
   SELECT i.id, i.name, i.category, i.unit, i.version, i.created_at, i.updated_at,
          (SELECT COALESCE(sum(b.remaining_milli), 0) FROM stock_batches b
-          WHERE b.owner_id = i.owner_id AND b.item_id = i.id) AS physical_milli
+          WHERE b.owner_id = i.owner_id AND b.item_id = i.id) AS physical_milli,
+         (SELECT COALESCE(sum(b.remaining_milli), 0) FROM stock_batches b
+          WHERE b.owner_id = i.owner_id AND b.item_id = i.id
+            AND (b.expires_on IS NULL OR b.expires_on >= ?)) AS usable_milli
   FROM inventory_items i`;
 
 const LIST_ORDER = 'ORDER BY i.name COLLATE NOCASE ASC, i.id ASC';
@@ -124,10 +138,23 @@ async function toItems(
     unit: row.unit,
     pets: links.get(row.id) ?? [],
     physicalQuantity: fromMilli(row.physical_milli),
+    usableQuantity: fromMilli(row.usable_milli),
     version: row.version,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }));
+}
+
+/** The owner's local date now: the day expiry is judged against. */
+export async function ownerToday(
+  c: SqlConnection,
+  ownerId: string,
+  deps: DataDeps,
+): Promise<string> {
+  const owner = await c.get<{ time_zone: string }>('SELECT time_zone FROM owners WHERE id = ?', [
+    ownerId,
+  ]);
+  return localDate(owner!.time_zone, deps.now());
 }
 
 /** One item of this owner, or `undefined`. */
@@ -135,13 +162,47 @@ async function readItem(
   c: SqlConnection,
   ownerId: string,
   id: string,
+  today: string,
 ): Promise<InventoryItem | undefined> {
   if (!UUID.test(id)) return undefined;
   const row = await c.get<ItemRow>(`${SELECT_ITEM} WHERE i.owner_id = ? AND i.id = ?`, [
+    today,
     ownerId,
     id,
   ]);
   return row ? (await toItems(c, ownerId, [row]))[0] : undefined;
+}
+
+/** One item of this owner with its batches that have stock left, or `undefined`. */
+export async function readItemDetail(
+  c: SqlConnection,
+  ownerId: string,
+  id: string,
+  today: string,
+): Promise<InventoryItemDetail | undefined> {
+  const item = await readItem(c, ownerId, id, today);
+  if (!item) return undefined;
+  const rows = await c.all<{
+    id: string;
+    batch_label: string | null;
+    expires_on: string | null;
+    remaining_milli: number;
+  }>(
+    `SELECT id, batch_label, expires_on, remaining_milli FROM stock_batches
+     WHERE owner_id = ? AND item_id = ? AND remaining_milli > 0
+     ORDER BY expires_on IS NULL, expires_on, created_at, id`,
+    [ownerId, item.id],
+  );
+  return {
+    ...item,
+    batches: rows.map((row) => ({
+      id: row.id,
+      batchLabel: row.batch_label,
+      expiresOn: row.expires_on,
+      remainingQuantity: fromMilli(row.remaining_milli),
+      status: batchExpiryStatus(row.expires_on, today),
+    })),
+  };
 }
 
 async function isArchived(c: SqlConnection, ownerId: string, id: string): Promise<boolean> {
@@ -273,12 +334,14 @@ export function createInventoryRepository(
           action: 'stock_transaction.opening',
           fields: ['quantity'],
         });
-        return (await readItem(c, ownerId, itemId))!;
+        return (await readItem(c, ownerId, itemId, await ownerToday(c, ownerId, deps)))!;
       });
     },
 
     async get(id) {
-      const item = await db.read((c) => readItem(c, ownerId, id));
+      const item = await db.read(async (c) =>
+        readItemDetail(c, ownerId, id, await ownerToday(c, ownerId, deps)),
+      );
       if (!item) throw notFound();
       return item;
     },
@@ -286,7 +349,8 @@ export function createInventoryRepository(
     async update(input) {
       const dto = parseUpdateInventoryItemInput(input);
       return db.write(WRITE_TABLES, async (c) => {
-        const current = await readItem(c, ownerId, dto.id);
+        const today = await ownerToday(c, ownerId, deps);
+        const current = await readItem(c, ownerId, dto.id, today);
         // An archived item (IN-04) is read-only history, as an archived pet's records are.
         if (!current || (await isArchived(c, ownerId, current.id))) throw notFound();
         const linked = new Set(current.pets.map((p) => p.id));
@@ -331,13 +395,14 @@ export function createInventoryRepository(
           action: 'inventory_item.updated',
           fields,
         });
-        return (await readItem(c, ownerId, current.id))!;
+        return (await readItem(c, ownerId, current.id, today))!;
       });
     },
 
     async list(query = {}) {
       const { limit, cursor } = parsePageQuery(query);
       return db.read(async (c) => {
+        const today = await ownerToday(c, ownerId, deps);
         let petId: string | null = null;
         if (query.petId !== undefined) {
           const owned = await readOwnedPetId(c, ownerId, query.petId);
@@ -364,6 +429,7 @@ export function createInventoryRepository(
            ${LIST_ORDER}
            LIMIT ?`,
           [
+            today,
             ownerId,
             petId,
             petId,
