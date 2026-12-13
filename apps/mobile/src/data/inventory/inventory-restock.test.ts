@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ErrorCode } from '@pawcare/core';
 import { INVALID, NOT_ALLOWED, REQUIRED } from '../shape';
-import { EXPIRED_RESTOCK_MESSAGE } from './inventory-repository';
+import { EXPIRED_RESTOCK_MESSAGE, createInventoryRepository } from './inventory-repository';
 import {
   NOW,
   addOtherOwnerItem,
@@ -154,6 +154,22 @@ describe('inventory: restock', () => {
       expiresOn: '2026-12-11',
     });
     expect(result.batches[0]!.status).toBe('USABLE');
+  });
+
+  it('judges a restock’s expiry by the owner’s date, not UTC', async () => {
+    const { db, deps, ownerId, item } = await setupFood();
+    // 12 Dec in Manila, still 11 Dec in UTC: an 11 Dec batch has already expired for the owner.
+    const later = createInventoryRepository(
+      db,
+      { ...deps, now: () => new Date('2026-12-11T17:00:00Z') },
+      ownerId,
+    );
+    const e = await rejection(
+      later.restock({ itemId: item.id, quantity: 1, expiresOn: '2026-12-11' }),
+    );
+    expect(fieldsOf(e)).toEqual({ expiresOn: [EXPIRED_RESTOCK_MESSAGE] });
+    const today = await later.restock({ itemId: item.id, quantity: 1, expiresOn: '2026-12-12' });
+    expect(today.batches[0]!.status).toBe('USABLE');
   });
 
   it('ignores the confirmation for a date that has not passed', async () => {
