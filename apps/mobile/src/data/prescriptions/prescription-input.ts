@@ -130,6 +130,10 @@ export function parseUpdatePrescriptionInput(input: unknown): UpdatePrescription
     errors.dailyTimes = [INVALID];
   }
   if (record.stoppedAt !== undefined && record.stoppedAt !== null) errors.stoppedAt = [INVALID];
+  const item = record.inventoryItemId;
+  if (item !== undefined && item !== null && typeof item !== 'string') {
+    errors.inventoryItemId = [INVALID];
+  }
   if (record.confirmBeforeBirth !== undefined && typeof record.confirmBeforeBirth !== 'boolean') {
     errors.confirmBeforeBirth = [INVALID];
   }

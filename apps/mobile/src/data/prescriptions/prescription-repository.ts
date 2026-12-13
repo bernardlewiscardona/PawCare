@@ -55,7 +55,11 @@ const STOPPED_BEFORE =
   'The treatment was stopped before this date. Choose an earlier start date, or undo the stop.';
 
 export interface PrescriptionRepository {
-  /** Records an owner-entered prescription and its daily times in one write. */
+  /**
+   * Records an owner-entered prescription and its daily times in one write. `inventoryItemId`
+   * (IN-03-RX) links the supply it is given from: an unknown, another owner's or archived item is
+   * `NOT_FOUND`, after the pet. The link implies no dose, unit or stock effect.
+   */
   create(input: CreatePrescriptionInput): Promise<Prescription>;
   /** Any status, archived pets included. Unknown or another owner's → `NOT_FOUND`. */
   get(id: string): Promise<Prescription>;
@@ -93,7 +97,9 @@ export interface PrescriptionRepository {
    * they are. A start or end date that would leave a logged dose outside the course is refused.
    * Nothing changed → the record as it is. Unknown, another owner's or archived pet → `NOT_FOUND`;
    * voided or stale → `CONFLICT` with the current record; a new start before birth needs
-   * `confirmBeforeBirth`.
+   * `confirmBeforeBirth`. `inventoryItemId` (IN-03-RX) changes or (`null`) clears the supply link
+   * without touching the schedule; a new item that is unknown, another owner's or archived is
+   * `NOT_FOUND` before the version check, and the item already linked stays after its archive.
    */
   update(input: UpdatePrescriptionInput): Promise<Prescription>;
 }
@@ -184,6 +190,7 @@ interface PrescriptionFields {
   endsOn: string | null;
   scheduleMode: ScheduleMode;
   dailyTimes: string[];
+  inventoryItemId: string | null;
 }
 
 /** Applies every field rule; throws one VALIDATION_FAILED listing all failures. */
@@ -212,6 +219,7 @@ function normalizePrescription(dto: CreatePrescriptionInput): PrescriptionFields
         : take('endsOn', checkEndDate(dto.endsOn, startsOn)),
     scheduleMode: dto.scheduleMode,
     dailyTimes: take('dailyTimes', checkDailyTimes(dto.scheduleMode, dto.dailyTimes ?? [])),
+    inventoryItemId: dto.inventoryItemId ?? null,
   };
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return fields;
@@ -278,6 +286,8 @@ export function mergePrescriptionUpdate(
     endsOn,
     scheduleMode,
     dailyTimes,
+    inventoryItemId:
+      dto.inventoryItemId === undefined ? current.inventoryItemId : dto.inventoryItemId,
   };
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
 
@@ -289,6 +299,7 @@ export function mergePrescriptionUpdate(
   if (next.endsOn !== current.endsOn) fields.push('endsOn');
   if (next.scheduleMode !== current.scheduleMode) fields.push('scheduleMode');
   if (next.dailyTimes.join() !== current.dailyTimes.join()) fields.push('dailyTimes');
+  if (next.inventoryItemId !== current.inventoryItemId) fields.push('inventoryItemId');
   // `stoppedAt: null` undoes a Stop; on a prescription that isn't stopped it is no change.
   if (dto.stoppedAt === null && current.stoppedAt !== null) fields.push('stoppedAt');
   return { next, fields, scheduleChanged: fields.some((f) => SCHEDULE_FIELDS.includes(f)) };
@@ -675,6 +686,22 @@ export function createPrescriptionRepository(
         ['care_records', 'prescriptions', 'prescription_times', 'dose_occurrences', 'change_log'],
         async (c) => {
           const now = deps.now();
+          if (typeof dto.inventoryItemId === 'string') {
+            // Before the version check, as IN-01 checks pets. An unknown record keeps nothing, and
+            // readForChange answers NOT_FOUND for it anyway.
+            const held = UUID.test(dto.id)
+              ? await c.get<{ inventory_item_id: string | null }>(
+                  'SELECT inventory_item_id FROM prescriptions WHERE owner_id = ? AND record_id = ?',
+                  [ownerId, dto.id],
+                )
+              : undefined;
+            await checkLinkableItem(
+              c,
+              ownerId,
+              dto.inventoryItemId,
+              held?.inventory_item_id ?? null,
+            );
+          }
           const { row, current } = await readForChange(c, dto.id, dto.version, now);
           const merged = mergePrescriptionUpdate(current, dto);
           const { next, fields } = merged;
@@ -737,7 +764,8 @@ export function createPrescriptionRepository(
           await c.run(
             `UPDATE prescriptions SET medication_name = ?, dose_instructions = ?,
                prescriber_name = ?, starts_on = ?, ends_on = ?, schedule_mode = ?,
-               stopped_at = ?, time_zone = ?, schedule_version = schedule_version + ?
+               stopped_at = ?, time_zone = ?, schedule_version = schedule_version + ?,
+               inventory_item_id = ?
               WHERE owner_id = ? AND record_id = ?`,
             [
               next.medicationName,
@@ -749,6 +777,7 @@ export function createPrescriptionRepository(
               staysStopped ? current.stoppedAt : null,
               timeZone,
               scheduleChanged ? 1 : 0,
+              next.inventoryItemId,
               ownerId,
               row.id,
             ],

@@ -353,6 +353,11 @@ export interface UpdatePrescriptionInput {
   dailyTimes?: string[];
   /** Only `null`: undoes a Stop and brings back the doses it cancelled. */
   stoppedAt?: null;
+  /**
+   * IN-03-RX: the supply this is given from; `null` clears the link. A new item must be the
+   * owner's and not archived; the item already linked stays linkable after it is archived.
+   */
+  inventoryItemId?: string | null;
   /** Set after the owner confirms a new start date before the pet's birth date. */
   confirmBeforeBirth?: boolean;
 }
