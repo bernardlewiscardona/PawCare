@@ -916,6 +916,17 @@ export interface InventoryItem {
   physicalQuantity: number;
   /** The sum of the batches that haven't expired; Unknown expiry counts as usable (IN-02). */
   usableQuantity: number;
+  /** IN-04: in `unit`, or `null` for none. */
+  lowStockThreshold: number | null;
+  /** IN-04: how many days before a batch's date it counts as expiring soon. */
+  expiryLeadDays: 7 | 30;
+  /**
+   * IN-04: the threshold is set and `usableQuantity` is at or below it (a 0 threshold means out of
+   * usable stock). Always false on an archived supply. Derived when read.
+   */
+  lowStock: boolean;
+  /** IN-04: when the supply was archived; an archived supply is read-only history. */
+  archivedAt: string | null;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -933,6 +944,11 @@ export interface StockBatch {
   expiresOn: string | null;
   remainingQuantity: number;
   status: BatchExpiryStatus;
+  /**
+   * IN-04: not expired, dated, and today (owner-local) is on or after `expiresOn` minus the
+   * supply's `expiryLeadDays`.
+   */
+  expiresSoon: boolean;
 }
 
 /** A prescription linked to this supply that `use` accepts (IN-03-RX). */
@@ -960,6 +976,10 @@ export interface CreateInventoryItemInput {
   /** A number or decimal text as typed; 0 or more, at most 3 decimals. Defaults to 0. */
   initialQuantity?: number | string;
   petIds?: string[];
+  /** IN-04: a quantity by the `initialQuantity` rule; not sent or `null` means none. */
+  lowStockThreshold?: number | string | null;
+  /** IN-04: 7 (the default) or 30. */
+  expiryLeadDays?: 7 | 30;
 }
 
 /** `unit` may be sent back unchanged (a whole form); a different unit is refused. */
@@ -971,6 +991,10 @@ export interface UpdateInventoryItemInput {
   unit?: InventoryUnit;
   /** Replaces the whole set of links. */
   petIds?: string[];
+  /** IN-04: a quantity, or `null` to clear it. */
+  lowStockThreshold?: number | string | null;
+  /** IN-04: 7 or 30. */
+  expiryLeadDays?: 7 | 30;
 }
 
 /** Adds stock as a new batch (IN-02). */

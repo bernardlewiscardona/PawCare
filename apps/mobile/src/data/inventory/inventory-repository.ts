@@ -1,6 +1,8 @@
 import {
+  EXPIRY_LEAD_DAYS,
   INVENTORY_CATEGORIES,
   INVENTORY_UNITS,
+  batchExpiresSoon,
   batchExpiryStatus,
   checkDate,
   fromMilli,
@@ -64,6 +66,9 @@ export const UNIT_FIXED_MESSAGE =
 export const EXPIRED_RESTOCK_MESSAGE =
   'This date has passed. Confirm to record this stock as expired.';
 
+/** IN-04: on `expiryLeadDays` when it isn't 7 or 30. */
+export const EXPIRY_LEAD_MESSAGE = 'Choose 7 or 30 days.';
+
 export const WRITE_TABLES: readonly TableName[] = [
   'inventory_items',
   'inventory_pets',
@@ -77,7 +82,8 @@ export interface InventoryRepository {
   /**
    * Registers a household supply (IN-01): the item, its pet links, an opening batch and the
    * `OPENING` transaction with its entry, and the change log, in one write. `initialQuantity`
-   * defaults to 0. Errors in order: shape (`VALIDATION_FAILED`), a pet that is unknown, another
+   * defaults to 0. IN-04: `lowStockThreshold` (a quantity by the same rule; none when not sent)
+   * and `expiryLeadDays` (7 or 30, default 7). Errors in order: shape (`VALIDATION_FAILED`), a pet that is unknown, another
    * owner's or archived (`NOT_FOUND`), then every field error together (`VALIDATION_FAILED`).
    */
   create(input: CreateInventoryItemInput): Promise<InventoryItem>;
@@ -88,7 +94,9 @@ export interface InventoryRepository {
    */
   get(id: string): Promise<InventoryItemDetail>;
   /**
-   * Changes the name, category and pet links (`petIds` replaces the set). The unit never changes:
+   * Changes the name, category and pet links (`petIds` replaces the set), and (IN-04) the
+   * low-stock threshold (`null` clears it) and the expiry lead; each changed field bumps `version`
+   * and is listed in the change log. The unit never changes:
    * the same unit counts as no change, another is a field error. Nothing changed returns the item
    * as it is. Errors in order: shape, `NOT_FOUND` (an unknown, another owner's or archived item, or
    * a pet that is unknown, another owner's, or archived and not already linked), stale `version` (`CONFLICT` with `details.current`), then
@@ -158,6 +166,9 @@ interface ItemRow {
   updated_at: string;
   physical_milli: number;
   usable_milli: number;
+  low_stock_threshold_milli: number | null;
+  expiry_lead_days: 7 | 30;
+  archived_at: string | null;
 }
 
 /**
@@ -166,6 +177,7 @@ interface ItemRow {
  */
 const SELECT_ITEM = `
   SELECT i.id, i.name, i.category, i.unit, i.version, i.created_at, i.updated_at,
+         i.low_stock_threshold_milli, i.expiry_lead_days, i.archived_at,
          (SELECT COALESCE(sum(b.remaining_milli), 0) FROM stock_batches b
           WHERE b.owner_id = i.owner_id AND b.item_id = i.id) AS physical_milli,
          (SELECT COALESCE(sum(b.remaining_milli), 0) FROM stock_batches b
@@ -215,6 +227,15 @@ async function toItems(
     pets: links.get(row.id) ?? [],
     physicalQuantity: fromMilli(row.physical_milli),
     usableQuantity: fromMilli(row.usable_milli),
+    lowStockThreshold:
+      row.low_stock_threshold_milli === null ? null : fromMilli(row.low_stock_threshold_milli),
+    expiryLeadDays: row.expiry_lead_days,
+    // IN-04: an archived supply is never low (archiving needs zero stock).
+    lowStock:
+      row.archived_at === null &&
+      row.low_stock_threshold_milli !== null &&
+      row.usable_milli <= row.low_stock_threshold_milli,
+    archivedAt: row.archived_at,
     version: row.version,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -281,6 +302,7 @@ export async function readItemDetail(
       expiresOn: row.expires_on,
       remainingQuantity: fromMilli(row.remaining_milli),
       status: batchExpiryStatus(row.expires_on, today),
+      expiresSoon: batchExpiresSoon(row.expires_on, today, item.expiryLeadDays),
     })),
     prescriptions: prescriptions.map((row) => ({
       id: row.id,
@@ -339,6 +361,28 @@ function isUnit(value: string): value is InventoryUnit {
   return (INVENTORY_UNITS as readonly string[]).includes(value);
 }
 
+/**
+ * IN-04: the threshold in thousandths of `unit` (`null` clears it, `undefined` keeps it) and the
+ * lead; errors go on `lowStockThreshold` (IN-01's quantity rule) and `expiryLeadDays`.
+ */
+function checkSettings(
+  dto: { lowStockThreshold?: number | string | null; expiryLeadDays?: number },
+  unit: InventoryUnit,
+  errors: FieldErrors,
+): { threshold: number | null | undefined; lead: 7 | 30 | undefined } {
+  let threshold: number | null | undefined = dto.lowStockThreshold === null ? null : undefined;
+  if (dto.lowStockThreshold != null) {
+    const milli = toMilli(dto.lowStockThreshold, unit);
+    if (isRuleError(milli)) errors.lowStockThreshold = [milli.error];
+    else threshold = milli;
+  }
+  const lead = dto.expiryLeadDays;
+  if (lead !== undefined && !(EXPIRY_LEAD_DAYS as readonly number[]).includes(lead)) {
+    errors.expiryLeadDays = [EXPIRY_LEAD_MESSAGE];
+  }
+  return { threshold, lead: lead as 7 | 30 | undefined };
+}
+
 async function insertLinks(
   c: SqlConnection,
   ownerId: string,
@@ -374,14 +418,16 @@ export function createInventoryRepository(
         // error shows at the same time.
         const milli = toMilli(dto.initialQuantity ?? 0, unitOk ? dto.unit : 'GRAM');
         if (isRuleError(milli)) errors.initialQuantity = [milli.error];
+        const { threshold, lead } = checkSettings(dto, unitOk ? dto.unit : 'GRAM', errors);
         if (Object.keys(errors).length > 0) throw validationFailed(errors);
 
         const at = deps.now().toISOString();
         const itemId = deps.newId();
         await c.run(
-          `INSERT INTO inventory_items (id, owner_id, name, category, unit, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [itemId, ownerId, name, dto.category, dto.unit, at, at],
+          `INSERT INTO inventory_items (id, owner_id, name, category, unit,
+             low_stock_threshold_milli, expiry_lead_days, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [itemId, ownerId, name, dto.category, dto.unit, threshold ?? null, lead ?? 7, at, at],
         );
         await insertLinks(c, ownerId, itemId, petIds, at);
 
@@ -410,7 +456,7 @@ export function createInventoryRepository(
           entityId: itemId,
           entityVersion: 1,
           action: 'inventory_item.created',
-          fields: ['name', 'category', 'unit', 'petIds'],
+          fields: ['name', 'category', 'unit', 'petIds', 'lowStockThreshold', 'expiryLeadDays'],
         });
         await recordChange(c, deps, {
           ownerId,
@@ -449,7 +495,12 @@ export function createInventoryRepository(
         const category = dto.category ?? current.category;
         if (dto.category !== undefined) checkCategory(dto.category, errors);
         if (dto.unit !== undefined && dto.unit !== current.unit) errors.unit = [UNIT_FIXED_MESSAGE];
+        const settings = checkSettings(dto, current.unit, errors);
         if (Object.keys(errors).length > 0) throw validationFailed(errors);
+        const held =
+          current.lowStockThreshold === null ? null : Math.round(current.lowStockThreshold * 1000);
+        const threshold = settings.threshold === undefined ? held : settings.threshold;
+        const lead = settings.lead ?? current.expiryLeadDays;
 
         const fields: string[] = [];
         if (name !== current.name) fields.push('name');
@@ -457,13 +508,16 @@ export function createInventoryRepository(
         const added = petIds?.filter((id) => !linked.has(id)) ?? [];
         const removed = petIds ? [...linked].filter((id) => !petIds.includes(id)) : [];
         if (added.length > 0 || removed.length > 0) fields.push('petIds');
+        if (threshold !== held) fields.push('lowStockThreshold');
+        if (lead !== current.expiryLeadDays) fields.push('expiryLeadDays');
         if (fields.length === 0) return current;
 
         const at = deps.now().toISOString();
         const { changes } = await c.run(
-          `UPDATE inventory_items SET name = ?, category = ?, version = version + 1, updated_at = ?
+          `UPDATE inventory_items SET name = ?, category = ?, low_stock_threshold_milli = ?,
+             expiry_lead_days = ?, version = version + 1, updated_at = ?
            WHERE owner_id = ? AND id = ? AND version = ?`,
-          [name, category, at, ownerId, current.id, current.version],
+          [name, category, threshold, lead, at, ownerId, current.id, current.version],
         );
         if (changes === 0) throw conflict(INVENTORY_CONFLICT_MESSAGE, current);
         for (const petId of removed) {

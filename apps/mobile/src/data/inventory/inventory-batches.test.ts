@@ -41,6 +41,7 @@ describe('inventory: batches and usable quantity', () => {
         expiresOn: '2026-12-10',
         remainingQuantity: 1,
         status: 'EXPIRED',
+        expiresSoon: false,
       },
       {
         id: expect.any(String),
@@ -48,6 +49,7 @@ describe('inventory: batches and usable quantity', () => {
         expiresOn: '2026-12-11',
         remainingQuantity: 2,
         status: 'USABLE',
+        expiresSoon: true,
       },
       {
         id: expect.any(String),
@@ -55,6 +57,7 @@ describe('inventory: batches and usable quantity', () => {
         expiresOn: null,
         remainingQuantity: 0.5,
         status: 'UNKNOWN_EXPIRY',
+        expiresSoon: false,
       },
     ]);
   });

@@ -1,5 +1,7 @@
 import {
   BATCH_EXPIRY_STATUSES,
+  EXPIRY_LEAD_DAYS,
+  batchExpiresSoon,
   allocateUse,
   normalizeStockReason,
   toSignedMilli,
@@ -188,5 +190,23 @@ describe('allocateUse', () => {
   it('returns null for an amount of 0 or less', () => {
     expect(allocateUse([b('a', 2000)], 0)).toBeNull();
     expect(allocateUse([b('a', 2000)], -1000)).toBeNull();
+  });
+});
+
+describe('batchExpiresSoon', () => {
+  it('offers the two leads', () => {
+    expect(EXPIRY_LEAD_DAYS).toEqual([7, 30]);
+  });
+
+  it('is true from the lead before the date through the date itself', () => {
+    expect(batchExpiresSoon('2026-12-18', '2026-12-11', 7)).toBe(true);
+    expect(batchExpiresSoon('2026-12-19', '2026-12-11', 7)).toBe(false);
+    expect(batchExpiresSoon('2027-01-10', '2026-12-11', 30)).toBe(true);
+    expect(batchExpiresSoon('2026-12-11', '2026-12-11', 7)).toBe(true);
+  });
+
+  it('is false once expired, and for an unknown date', () => {
+    expect(batchExpiresSoon('2026-12-10', '2026-12-11', 7)).toBe(false);
+    expect(batchExpiresSoon(null, '2026-12-11', 30)).toBe(false);
   });
 });
