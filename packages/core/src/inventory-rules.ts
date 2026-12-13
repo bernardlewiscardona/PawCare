@@ -96,6 +96,9 @@ export function toPositiveMilli(value: string | number, unit: InventoryUnit): nu
   return milli === 0 ? ZERO_ERROR : milli;
 }
 
-export function normalizeStockBatchLabel(value: string): string | RuleError {
-  return normalizeOptionalText(value, 100, 'Enter a label of 1–100 characters.');
+/** A stock batch's label (IN-02): up to 100 code points, trimmed; blank means no label (`null`). */
+export function normalizeStockBatchLabel(value: string): string | null | RuleError {
+  return value.trim() === ''
+    ? null
+    : normalizeOptionalText(value, 100, 'Enter a label of 1–100 characters.');
 }
