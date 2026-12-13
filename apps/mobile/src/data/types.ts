@@ -294,6 +294,11 @@ export interface Prescription {
   followsOwnerZone: boolean;
   /** UTC instant the owner stopped the treatment, or `null`. */
   stoppedAt: string | null;
+  /**
+   * The household supply this is given from (IN-03-RX), or `null`. Implies no dose or unit. The
+   * link stays when the supply is archived or the prescription is stopped or voided.
+   */
+  inventoryItemId: string | null;
   /** Worked out when read: `STOPPED` once stopped, else from the dates and today in `timeZone`. */
   lifecycle: PrescriptionLifecycle;
   status: 'ACTIVE' | 'VOIDED';
@@ -317,6 +322,8 @@ export interface CreatePrescriptionInput {
   dailyTimes?: string[];
   /** Set after the owner confirms a start date before the pet's birth date. */
   confirmBeforeBirth?: boolean;
+  /** IN-03-RX: the owner's supply (not archived) this is given from; any category, any pet. */
+  inventoryItemId?: string;
 }
 
 /** VC-03: stop a current treatment. `at` (in the prescription's zone) defaults to now. */

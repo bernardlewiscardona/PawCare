@@ -19,6 +19,7 @@ const ALLOWED = [
   'scheduleMode',
   'dailyTimes',
   'confirmBeforeBirth',
+  'inventoryItemId',
 ] as const;
 
 /** Checks the shape of a create (types, allowed keys); the field rules run afterwards. */
@@ -37,7 +38,7 @@ export function parseCreatePrescriptionInput(input: unknown): CreatePrescription
   ) {
     errors.scheduleMode = [INVALID];
   }
-  for (const field of ['prescriberName', 'endsOn']) {
+  for (const field of ['prescriberName', 'endsOn', 'inventoryItemId']) {
     if (record[field] !== undefined && typeof record[field] !== 'string') errors[field] = [INVALID];
   }
   const times = record.dailyTimes;

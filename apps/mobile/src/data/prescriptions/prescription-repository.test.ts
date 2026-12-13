@@ -77,6 +77,7 @@ describe('prescription repository: create and get', () => {
       lifecycle: 'ACTIVE',
       status: 'ACTIVE',
       stoppedAt: null,
+      inventoryItemId: null,
       provenance: 'OWNER_ENTERED',
       voidReason: null,
       voidedAt: null,
