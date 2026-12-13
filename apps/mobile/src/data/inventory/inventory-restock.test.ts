@@ -222,7 +222,7 @@ describe('inventory: restock', () => {
   });
 
   it('hides items that are not reachable and writes nothing', async () => {
-    const { inventory, db, item } = await setupFood();
+    const { inventory, db } = await setupFood();
     const other = await addOtherOwnerItem(db);
     const archived = await inventory.create({ name: 'Old', category: 'SUPPLY', unit: 'PIECE' });
     await db.write(['inventory_items'], (c) =>

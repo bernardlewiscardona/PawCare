@@ -67,7 +67,7 @@ RM-04-AP,Appointment snooze limit and actions in the reminder inbox,Task,RM,High
 RM-04-APP,Reminder inbox screen and badge on the phone data layer,Task,RM,High,Proposed,RM-04 LOCAL-01,docs/spec/epics/RM.md
 IN-01,Register household pet supplies,User Story,IN,Medium,Done,FN-01 PF-02,docs/spec/epics/IN.md
 IN-01-APP,Supply item form and list on the phone data layer,Task,IN,Medium,Proposed,IN-01 LOCAL-01,docs/spec/epics/IN.md
-IN-02,Add stock and track expiry batches,User Story,IN,Medium,In Progress,IN-01,docs/spec/epics/IN.md
+IN-02,Add stock and track expiry batches,User Story,IN,Medium,In Review,IN-01,docs/spec/epics/IN.md
 IN-02-APP,Restock form and batch list with expiry status on the phone data layer,Task,IN,Medium,Proposed,IN-02 IN-01-APP,docs/spec/epics/IN.md
 IN-03,"Record use, disposal, and stock corrections",User Story,IN,Medium,Proposed,IN-02,docs/spec/epics/IN.md
 IN-04,Configure low-stock and expiry alerts,User Story,IN,Medium,Proposed,IN-01 IN-02 IN-03 RM-02,docs/spec/epics/IN.md
