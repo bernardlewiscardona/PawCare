@@ -49,6 +49,14 @@ interface Pass {
   expiries: Map<string, string>;
 }
 
+/** The `reminder_schedules` column that names a source of this kind. */
+const sourceColumn = (kind: ReminderKind) =>
+  kind === 'CUSTOM'
+    ? 'custom_reminder_id'
+    : kind === 'INVENTORY'
+      ? 'inventory_alert_id'
+      : 'care_record_id';
+
 /** A source's identity, the same for what a source wants and for a stored schedule. */
 const sourceId = (source: SourceRef) => `${source.kind}:${source.id}`;
 
@@ -60,8 +68,10 @@ function scheduleSourceRef(s: {
   care_record_id: string | null;
   care_record_kind: string | null;
   custom_reminder_id: string | null;
+  inventory_alert_id: string | null;
 }): SourceRef | null {
   if (s.custom_reminder_id !== null) return { kind: 'CUSTOM', id: s.custom_reminder_id };
+  if (s.inventory_alert_id !== null) return { kind: 'INVENTORY', id: s.inventory_alert_id };
   if (s.care_record_id !== null && s.care_record_kind !== null) {
     return { kind: s.care_record_kind as ReminderKind, id: s.care_record_id };
   }
@@ -169,7 +179,7 @@ async function scheduleSource(
   const schedule = await p.c.get<ScheduleRow>(
     `SELECT id, schedule_version, enabled, suppressed_by_archive
        FROM reminder_schedules
-      WHERE owner_id = ? AND ${source.kind === 'CUSTOM' ? 'custom_reminder_id' : 'care_record_id'} = ?`,
+      WHERE owner_id = ? AND ${sourceColumn(source.kind)} = ?`,
     [p.ownerId, source.id],
   );
   // PF-04: a restored pet's reminders stay off until the owner recreates them.
@@ -233,10 +243,12 @@ async function scheduleSource(
   if (!schedule) {
     if (plan.length === 0) return true;
     const id = p.deps.newId();
-    if (source.kind === 'CUSTOM') {
-      // `customReminders.create` writes this row; a missing one is made here all the same.
+    if (source.kind === 'CUSTOM' || source.kind === 'INVENTORY') {
+      // `customReminders.create` writes a custom schedule; a missing one is made here all the
+      // same. A stock alert's schedule (RM-02-IN) is always made here.
       await p.c.run(
-        `INSERT INTO reminder_schedules (id, owner_id, custom_reminder_id, created_at, updated_at)
+        `INSERT INTO reminder_schedules (id, owner_id, ${sourceColumn(source.kind)}, created_at,
+           updated_at)
          VALUES (?, ?, ?, ?, ?)`,
         [id, p.ownerId, source.id, p.now, p.now],
       );
@@ -334,7 +346,7 @@ async function retireObsolete(
   wanted: ReadonlySet<string>,
   kinds: readonly ReminderKind[],
 ): Promise<void> {
-  const careKinds = kinds.filter((k) => k !== 'CUSTOM');
+  const careKinds = kinds.filter((k) => k !== 'CUSTOM' && k !== 'INVENTORY');
   if (careKinds.length > 0) {
     const rows = await p.c.all<RetireRow>(
       `SELECT o.id, o.occurrence_key, s.id AS schedule_id, s.care_record_id AS source_id,
@@ -350,6 +362,29 @@ async function retireObsolete(
     await retireRows(p, wanted, rows);
   }
   if (kinds.includes('CUSTOM')) await retireRows(p, wanted, await readRetirableCustom(p));
+  if (kinds.includes('INVENTORY')) await retireInventory(p, wanted);
+}
+
+/**
+ * RM-02-IN: a stock alert's pending reminder whose alert resolved (or whose supply was archived)
+ * is canceled while its trigger is still ahead. A passed one (the OS may have shown it) is left to
+ * step 5, as for custom reminders. Never suppressed: a supply has no restore.
+ */
+async function retireInventory(p: Pass, wanted: ReadonlySet<string>): Promise<void> {
+  const rows = await p.c.all<{ id: string; occurrence_key: string; source_id: string }>(
+    `SELECT o.id, o.occurrence_key, s.inventory_alert_id AS source_id
+       FROM reminder_occurrences o
+       JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
+      WHERE o.owner_id = ? AND o.state = 'PENDING' AND o.trigger_at_utc > ?
+        AND s.inventory_alert_id IS NOT NULL`,
+    [p.ownerId, p.now],
+  );
+  for (const row of rows) {
+    const key = rootKey(row.occurrence_key);
+    if (wanted.has(sourceKey({ kind: 'INVENTORY', id: row.source_id }, key))) continue;
+    await setState(p, row.id, 'CANCELED');
+    p.result.canceled += 1;
+  }
 }
 
 interface RetireRow {
@@ -434,10 +469,11 @@ async function deliverDue(p: Pass): Promise<void> {
     care_record_id: string | null;
     care_record_kind: string | null;
     custom_reminder_id: string | null;
+    inventory_alert_id: string | null;
     occurrence_key: string;
   }>(
     `SELECT o.id, o.trigger_at_utc, h.occurrence_id AS handed, s.care_record_id,
-            s.care_record_kind, s.custom_reminder_id, o.occurrence_key
+            s.care_record_kind, s.custom_reminder_id, s.inventory_alert_id, o.occurrence_key
        FROM reminder_occurrences o
        JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
        LEFT JOIN notification_handoffs h ON h.owner_id = o.owner_id AND h.occurrence_id = o.id

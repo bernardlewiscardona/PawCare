@@ -141,3 +141,27 @@ export const alertRows = (db: Database) =>
        ORDER BY rowid`,
     ),
   );
+
+export interface SupplyReminderRow {
+  id: string;
+  alert_id: string;
+  item_id: string;
+  alert_type: string;
+  occurrence_key: string;
+  trigger_at_utc: string;
+  state: string;
+  available_at: string | null;
+}
+
+/** Tests only: every reminder occurrence of a stock alert (RM-02-IN), oldest first. */
+export const supplyReminders = (db: Database) =>
+  db.read((c) =>
+    c.all<SupplyReminderRow>(
+      `SELECT o.id, a.id AS alert_id, a.item_id, a.type AS alert_type, o.occurrence_key,
+              o.trigger_at_utc, o.state, o.available_at
+         FROM reminder_occurrences o
+         JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
+         JOIN inventory_alerts a ON a.owner_id = s.owner_id AND a.id = s.inventory_alert_id
+        ORDER BY o.rowid`,
+    ),
+  );

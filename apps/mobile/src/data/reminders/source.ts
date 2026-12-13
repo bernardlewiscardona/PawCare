@@ -1,11 +1,12 @@
 import type { SqlConnection } from '../sql';
 import type { ReminderPreferences } from '../types';
 
-export type ReminderKind = 'VACCINE' | 'PRESCRIPTION' | 'CUSTOM' | 'APPOINTMENT';
+export type ReminderKind = 'VACCINE' | 'PRESCRIPTION' | 'CUSTOM' | 'APPOINTMENT' | 'INVENTORY';
 
 /**
- * What a schedule belongs to: a care record (`care_record_id` + `care_record_kind`) or, for
- * `CUSTOM`, a custom reminder (`custom_reminder_id`).
+ * What a schedule belongs to: a care record (`care_record_id` + `care_record_kind`), for
+ * `CUSTOM` a custom reminder (`custom_reminder_id`), or for `INVENTORY` a stock alert
+ * (`inventory_alert_id`, RM-02-IN).
  */
 export interface SourceRef {
   kind: ReminderKind;
