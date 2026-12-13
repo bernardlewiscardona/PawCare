@@ -5,14 +5,13 @@ import {
   checkDate,
   fromMilli,
   isRuleError,
-  localDate,
   normalizeItemName,
   normalizeStockBatchLabel,
   toMilli,
   toPositiveMilli,
   type FieldErrors,
 } from '@pawcare/core';
-import { readOwnedPetId } from '../care-records/care-record';
+import { ownerToday, readOwnedPetId } from '../care-records/care-record';
 import { recordChange } from '../change-log';
 import type { Database, TableName } from '../database';
 import type { DataDeps } from '../deps';
@@ -164,18 +163,6 @@ async function toItems(
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }));
-}
-
-/** The owner's local date now: the day expiry is judged against. */
-export async function ownerToday(
-  c: SqlConnection,
-  ownerId: string,
-  deps: DataDeps,
-): Promise<string> {
-  const owner = await c.get<{ time_zone: string }>('SELECT time_zone FROM owners WHERE id = ?', [
-    ownerId,
-  ]);
-  return localDate(owner!.time_zone, deps.now());
 }
 
 /** One item of this owner, or `undefined`. */
