@@ -28,6 +28,15 @@ function checkQuantity(record: Record<string, unknown>, field: string, errors: F
   }
 }
 
+/** IN-04: the threshold is a quantity or `null`; the lead a number (its values are a field rule). */
+function checkSettings(record: Record<string, unknown>, errors: FieldErrors): void {
+  const { lowStockThreshold, expiryLeadDays } = record;
+  if (lowStockThreshold !== null) checkQuantity(record, 'lowStockThreshold', errors);
+  if (expiryLeadDays !== undefined && typeof expiryLeadDays !== 'number') {
+    errors.expiryLeadDays = [INVALID];
+  }
+}
+
 /**
  * Checks the shape of a create (types, allowed keys); category, unit, name and quantity rules run
  * afterwards, so an unknown category is a field error, not a shape error.
@@ -35,13 +44,26 @@ function checkQuantity(record: Record<string, unknown>, field: string, errors: F
 export function parseCreateInventoryItemInput(input: unknown): CreateInventoryItemInput {
   const record = asRecord(input);
   const errors: FieldErrors = {};
-  rejectUnknown(record, ['name', 'category', 'unit', 'initialQuantity', 'petIds'], errors);
+  rejectUnknown(
+    record,
+    [
+      'name',
+      'category',
+      'unit',
+      'initialQuantity',
+      'petIds',
+      'lowStockThreshold',
+      'expiryLeadDays',
+    ],
+    errors,
+  );
   for (const field of ['name', 'category', 'unit']) {
     if (record[field] === undefined) errors[field] = [REQUIRED];
     else if (typeof record[field] !== 'string') errors[field] = [INVALID];
   }
   checkQuantity(record, 'initialQuantity', errors);
   checkPetIds(record, errors);
+  checkSettings(record, errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as CreateInventoryItemInput;
 }
@@ -50,12 +72,17 @@ export function parseCreateInventoryItemInput(input: unknown): CreateInventoryIt
 export function parseUpdateInventoryItemInput(input: unknown): UpdateInventoryItemInput {
   const record = asRecord(input);
   const errors: FieldErrors = {};
-  rejectUnknown(record, ['id', 'version', 'name', 'category', 'unit', 'petIds'], errors);
+  rejectUnknown(
+    record,
+    ['id', 'version', 'name', 'category', 'unit', 'petIds', 'lowStockThreshold', 'expiryLeadDays'],
+    errors,
+  );
   checkIdAndVersion(record, errors);
   for (const field of ['name', 'category', 'unit']) {
     if (record[field] !== undefined && typeof record[field] !== 'string') errors[field] = [INVALID];
   }
   checkPetIds(record, errors);
+  checkSettings(record, errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as UpdateInventoryItemInput;
 }

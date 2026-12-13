@@ -24,8 +24,8 @@ import type { Migration } from './index';
 //
 // change_log is rebuilt (as in 0014) to accept 'inventory_item' and 'stock_transaction'.
 // Account deletion (FN-02) must delete inventory_alerts (0017), stock_entries, stock_transactions,
-// stock_batches, inventory_pets, then inventory_items (clearing prescriptions.inventory_item_id first), and must
-// drop or bypass the ledger's append-only triggers to do so.
+// stock_batches, inventory_pets, then inventory_items (clearing prescriptions.inventory_item_id
+// first), and must drop or bypass the ledger's append-only triggers to do so.
 export const migration0015: Migration = {
   version: 15,
   name: 'inventory',

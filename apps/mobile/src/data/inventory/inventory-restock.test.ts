@@ -39,6 +39,7 @@ describe('inventory: restock', () => {
           expiresOn: '2027-01-31',
           remainingQuantity: 250.5,
           status: 'USABLE',
+          expiresSoon: false,
         },
       ],
       prescriptions: [],

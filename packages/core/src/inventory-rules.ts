@@ -1,5 +1,6 @@
 import { isRuleError, type RuleError } from './errors.js';
 import { normalizeOptionalText } from './pet-rules.js';
+import { addDays } from './zone-time.js';
 
 /** Household supply categories (IN-01). */
 export const INVENTORY_CATEGORIES = ['FOOD', 'MEDICATION', 'SUPPLEMENT', 'SUPPLY'] as const;
@@ -86,6 +87,22 @@ export type BatchExpiryStatus = (typeof BATCH_EXPIRY_STATUSES)[number];
 export function batchExpiryStatus(expiresOn: string | null, today: string): BatchExpiryStatus {
   if (expiresOn === null) return 'UNKNOWN_EXPIRY';
   return expiresOn < today ? 'EXPIRED' : 'USABLE';
+}
+
+/** How many days before a batch's date it counts as expiring soon (IN-04). */
+export const EXPIRY_LEAD_DAYS = [7, 30] as const;
+export type ExpiryLeadDays = (typeof EXPIRY_LEAD_DAYS)[number];
+
+/**
+ * IN-04: a dated batch that hasn't expired, on or after `leadDays` before its date (`today` is the
+ * owner's local date). Unknown expiry is never expiring soon.
+ */
+export function batchExpiresSoon(
+  expiresOn: string | null,
+  today: string,
+  leadDays: number,
+): boolean {
+  return expiresOn !== null && expiresOn >= today && addDays(expiresOn, -leadDays) <= today;
 }
 
 const ZERO_ERROR: RuleError = { error: 'Enter a quantity greater than 0.' };

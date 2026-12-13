@@ -117,7 +117,9 @@ export {
   DISCRETE_UNITS,
   INVENTORY_CATEGORIES,
   INVENTORY_UNITS,
+  EXPIRY_LEAD_DAYS,
   MAX_QUANTITY_MILLI,
+  batchExpiresSoon,
   batchExpiryStatus,
   fromMilli,
   isDiscreteUnit,
@@ -129,4 +131,9 @@ export {
   normalizeStockReason,
   toSignedMilli,
 } from './inventory-rules.js';
-export type { BatchExpiryStatus, InventoryCategory, InventoryUnit } from './inventory-rules.js';
+export type {
+  BatchExpiryStatus,
+  ExpiryLeadDays,
+  InventoryCategory,
+  InventoryUnit,
+} from './inventory-rules.js';
