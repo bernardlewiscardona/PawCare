@@ -125,5 +125,8 @@ export {
   normalizeStockBatchLabel,
   toMilli,
   toPositiveMilli,
+  allocateUse,
+  normalizeStockReason,
+  toSignedMilli,
 } from './inventory-rules.js';
 export type { BatchExpiryStatus, InventoryCategory, InventoryUnit } from './inventory-rules.js';

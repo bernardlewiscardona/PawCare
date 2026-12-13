@@ -1,5 +1,8 @@
 import {
   BATCH_EXPIRY_STATUSES,
+  allocateUse,
+  normalizeStockReason,
+  toSignedMilli,
   DISCRETE_UNITS,
   INVENTORY_CATEGORIES,
   INVENTORY_UNITS,
@@ -134,5 +137,49 @@ describe('normalizeStockBatchLabel', () => {
     });
     expect(normalizeStockBatchLabel('   ')).toBeNull();
     expect(normalizeStockBatchLabel('')).toBeNull();
+  });
+});
+
+describe('toSignedMilli', () => {
+  it('reads a signed change', () => {
+    expect(toSignedMilli('-2', 'TABLET')).toBe(-2000);
+    expect(toSignedMilli('+1.5', 'GRAM')).toBe(1500);
+    expect(toSignedMilli(' 3 ', 'GRAM')).toBe(3000);
+    expect(toSignedMilli(-0.25, 'MILLILITER')).toBe(-250);
+  });
+
+  it('refuses zero, a second sign and halves of whole units', () => {
+    for (const v of ['0', '-0', '+0.000', 0]) {
+      expect(toSignedMilli(v, 'GRAM')).toEqual({ error: 'Enter a change other than 0.' });
+    }
+    expect(toSignedMilli('--1', 'GRAM')).toEqual(NUMBER_ERROR);
+    expect(toSignedMilli('+ 1', 'GRAM')).toEqual(NUMBER_ERROR);
+    expect(toSignedMilli('-0.5', 'TABLET')).toEqual(WHOLE_ERROR);
+  });
+});
+
+describe('normalizeStockReason', () => {
+  it('trims and requires 1–500 characters', () => {
+    const error = { error: 'Enter a reason of 1–500 characters.' };
+    expect(normalizeStockReason('  Spilled ')).toBe('Spilled');
+    expect(normalizeStockReason('   ')).toEqual(error);
+    expect(normalizeStockReason('x'.repeat(501))).toEqual(error);
+  });
+});
+
+describe('allocateUse', () => {
+  const b = (id: string, remainingMilli: number) => ({ id, remainingMilli });
+
+  it('takes from the batches in order, spanning as many as needed', () => {
+    expect(allocateUse([b('a', 2000), b('z', 0), b('c', 5000)], 4500)).toEqual([
+      { batchId: 'a', milli: 2000 },
+      { batchId: 'c', milli: 2500 },
+    ]);
+    expect(allocateUse([b('a', 2000)], 2000)).toEqual([{ batchId: 'a', milli: 2000 }]);
+  });
+
+  it('returns null when there is not enough', () => {
+    expect(allocateUse([b('a', 2000)], 2001)).toBeNull();
+    expect(allocateUse([], 1)).toBeNull();
   });
 });

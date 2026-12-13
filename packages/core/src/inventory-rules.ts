@@ -1,4 +1,4 @@
-import type { RuleError } from './errors.js';
+import { isRuleError, type RuleError } from './errors.js';
 import { normalizeOptionalText } from './pet-rules.js';
 
 /** Household supply categories (IN-01). */
@@ -101,4 +101,56 @@ export function normalizeStockBatchLabel(value: string): string | null | RuleErr
   return value.trim() === ''
     ? null
     : normalizeOptionalText(value, 100, 'Enter a label of 1–100 characters.');
+}
+
+const ZERO_CHANGE_ERROR: RuleError = { error: 'Enter a change other than 0.' };
+
+/**
+ * A batch adjustment (IN-03): a quantity by the `toMilli` rule with an optional leading `+` or `-`
+ * (`"-2"`, `"+1.5"`, `3`), returned as signed thousandths. A change of 0 is refused.
+ */
+export function toSignedMilli(value: string | number, unit: InventoryUnit): number | RuleError {
+  let negative: boolean;
+  let milli: number | RuleError;
+  if (typeof value === 'number') {
+    negative = value < 0;
+    milli = toMilli(Math.abs(value), unit);
+  } else {
+    const text = value.trim();
+    const signed = text.startsWith('+') || text.startsWith('-');
+    const rest = signed ? text.slice(1) : text;
+    // One sign only, written next to the number.
+    if (/^[\s+-]/.test(rest)) return NUMBER_ERROR;
+    negative = text.startsWith('-');
+    milli = toMilli(rest, unit);
+  }
+  if (isRuleError(milli)) return milli;
+  if (milli === 0) return ZERO_CHANGE_ERROR;
+  return negative ? -milli : milli;
+}
+
+/** The reason for a disposal or adjustment (IN-03): required, trimmed, 1–500 characters. */
+export function normalizeStockReason(value: string): string | RuleError {
+  return normalizeOptionalText(value, 500, 'Enter a reason of 1–500 characters.');
+}
+
+/**
+ * Which batches a use takes from (IN-03), in thousandths. The caller passes the usable batches in
+ * batch order (earliest expiry first, unknown expiry last); each is drained before the next.
+ * `null` when together they hold less than `milli`.
+ */
+export function allocateUse(
+  batches: readonly { id: string; remainingMilli: number }[],
+  milli: number,
+): { batchId: string; milli: number }[] | null {
+  const taken: { batchId: string; milli: number }[] = [];
+  let left = milli;
+  for (const batch of batches) {
+    if (left === 0) break;
+    if (batch.remainingMilli <= 0) continue;
+    const take = Math.min(batch.remainingMilli, left);
+    taken.push({ batchId: batch.id, milli: take });
+    left -= take;
+  }
+  return left === 0 ? taken : null;
 }
