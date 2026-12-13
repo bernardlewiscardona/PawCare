@@ -1,5 +1,7 @@
 import {
+  MAX_QUANTITY_MILLI,
   allocateUse,
+  batchExpiryStatus,
   fromMilli,
   isRuleError,
   normalizeStockReason,
@@ -42,6 +44,8 @@ export const PET_NOT_LINKED_MESSAGE = "This pet isn't linked to this supply.";
 export const PRESCRIPTION_NOT_LINKED_MESSAGE = "This prescription isn't linked to this supply.";
 /** On `prescriptionId` when it belongs to a pet other than `petId`. */
 export const PRESCRIPTION_OTHER_PET_MESSAGE = 'This prescription is for another pet.';
+/** `CONFLICT` when a batch would go over 999,999,999.999, the most a quantity can be. */
+export const BATCH_LIMIT_MESSAGE = 'This would take the batch over 999,999,999.999.';
 /** `CONFLICT` when the entry already has its reversal. */
 export const ALREADY_REVERSED_MESSAGE = 'This entry was already reversed.';
 /** `CONFLICT` when undoing the entry would take a batch below zero (e.g. a restock since used). */
@@ -141,7 +145,10 @@ async function checkPet(c: SqlConnection, ownerId: string, petId: string): Promi
   if (!pet || pet.archived === 1) throw notFound();
 }
 
-/** The owner's prescription that isn't voided (stopped is fine), or `NOT_FOUND`. */
+/**
+ * The owner's prescription that isn't voided (stopped is fine), of a pet that isn't archived, or
+ * `NOT_FOUND`, as for `petId`.
+ */
 async function readPrescription(
   c: SqlConnection,
   ownerId: string,
@@ -151,7 +158,9 @@ async function readPrescription(
   const row = await c.get<{ pet_id: string; inventory_item_id: string | null }>(
     `SELECT p.pet_id, p.inventory_item_id FROM prescriptions p
      JOIN care_records r ON r.owner_id = p.owner_id AND r.id = p.record_id
-     WHERE p.owner_id = ? AND p.record_id = ? AND r.status = 'ACTIVE'`,
+     JOIN pets pet ON pet.owner_id = p.owner_id AND pet.id = p.pet_id
+     WHERE p.owner_id = ? AND p.record_id = ? AND r.status = 'ACTIVE'
+       AND pet.archived_at IS NULL`,
     [ownerId, prescriptionId],
   );
   if (!row) throw notFound();
@@ -181,7 +190,7 @@ export async function recordUse(
   const errors: FieldErrors = {};
   const milli = toPositiveMilli(dto.quantity, item.unit);
   if (isRuleError(milli)) errors.quantity = [milli.error];
-  if (batch && batch.expires_on !== null && batch.expires_on < today) {
+  if (batch && batchExpiryStatus(batch.expires_on, today) === 'EXPIRED') {
     errors.batchId = [EXPIRED_BATCH_MESSAGE];
   }
   if (dto.petId !== undefined && !item.pets.some((p) => p.id === dto.petId)) {
@@ -266,6 +275,7 @@ async function recordBatchChange(
   if (isRuleError(reason)) errors.reason = [reason.error];
   if (isRuleError(milli) || isRuleError(reason)) throw validationFailed(errors);
   if (batch.remaining_milli + milli < 0) throw conflict(NOT_ENOUGH_STOCK_MESSAGE, item);
+  if (batch.remaining_milli + milli > MAX_QUANTITY_MILLI) throw conflict(BATCH_LIMIT_MESSAGE, item);
 
   const transactionId = await insertTransaction(c, deps, {
     ownerId,
@@ -454,6 +464,9 @@ export async function recordReverse(
   // Each original entry is on its own batch (UNIQUE (transaction_id, batch_id)).
   if (entries.some((e) => e.remaining - e.signed_quantity_milli < 0)) {
     throw conflict(REVERSAL_BLOCKED_MESSAGE, item);
+  }
+  if (entries.some((e) => e.remaining - e.signed_quantity_milli > MAX_QUANTITY_MILLI)) {
+    throw conflict(BATCH_LIMIT_MESSAGE, item);
   }
 
   const transactionId = await insertTransaction(c, deps, {
