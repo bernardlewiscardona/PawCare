@@ -30,12 +30,15 @@ import type {
   InventoryUnit,
   RestockInput,
   UpdateInventoryItemInput,
+  UseStockInput,
 } from '../types';
 import {
   parseCreateInventoryItemInput,
   parseRestockInput,
   parseUpdateInventoryItemInput,
+  parseUseStockInput,
 } from './inventory-input';
+import { recordUse } from './stock-movements';
 
 export const INVENTORY_CONFLICT_MESSAGE =
   'This item was changed elsewhere. Review the latest version and try again.';
@@ -46,7 +49,7 @@ export const UNIT_FIXED_MESSAGE =
 export const EXPIRED_RESTOCK_MESSAGE =
   'This date has passed. Confirm to record this stock as expired.';
 
-const WRITE_TABLES: readonly TableName[] = [
+export const WRITE_TABLES: readonly TableName[] = [
   'inventory_items',
   'inventory_pets',
   'stock_batches',
@@ -90,6 +93,16 @@ export interface InventoryRepository {
    * field error together (`VALIDATION_FAILED`).
    */
   restock(input: RestockInput): Promise<InventoryItemDetail>;
+  /**
+   * Records stock used (IN-03): from `batchId` only, or from usable batches earliest expiry first
+   * (unknown expiry last), spanning several; never from an expired batch. One `USE` transaction
+   * with an entry per batch, and the change log; returns the item with its batches. Errors in order:
+   * shape (`VALIDATION_FAILED`); an unknown, another owner's or archived item, a batch not of this
+   * item, an unknown or archived pet, an unknown or voided prescription (`NOT_FOUND`); every field
+   * error together (`VALIDATION_FAILED`); then not enough stock (`CONFLICT` with `details.current`,
+   * the refreshed item). The item's `version` doesn't change.
+   */
+  use(input: UseStockInput): Promise<InventoryItemDetail>;
 }
 
 interface ItemRow {
@@ -213,7 +226,7 @@ export async function readItemDetail(
   };
 }
 
-async function isArchived(c: SqlConnection, ownerId: string, id: string): Promise<boolean> {
+export async function isArchived(c: SqlConnection, ownerId: string, id: string): Promise<boolean> {
   const row = await c.get<{ archived: number }>(
     'SELECT archived_at IS NOT NULL AS archived FROM inventory_items WHERE owner_id = ? AND id = ?',
     [ownerId, id],
@@ -515,6 +528,11 @@ export function createInventoryRepository(
         });
         return (await readItemDetail(c, ownerId, item.id, today))!;
       });
+    },
+
+    async use(input) {
+      const dto = parseUseStockInput(input);
+      return db.write(WRITE_TABLES, (c) => recordUse(c, deps, ownerId, dto));
     },
   };
 }

@@ -961,6 +961,22 @@ export interface RestockInput {
   confirmExpired?: boolean;
 }
 
+/**
+ * Records stock used (IN-03). Without `batchId` it is taken from usable batches, earliest expiry
+ * first and unknown expiry last; never from an expired batch.
+ */
+export interface UseStockInput {
+  itemId: string;
+  /** In the item's unit; more than 0. Nothing is converted. */
+  quantity: number | string;
+  /** Take it from this batch only. */
+  batchId?: string;
+  /** One of the item's linked pets, not archived. */
+  petId?: string;
+  /** A prescription linked to this item (and to `petId`, when given). */
+  prescriptionId?: string;
+}
+
 export interface InventoryListQuery {
   petId?: string;
   limit?: number;
