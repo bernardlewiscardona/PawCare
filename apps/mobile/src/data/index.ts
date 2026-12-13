@@ -77,7 +77,16 @@ export type {
   RetryAttachmentInput,
   RemoveAttachmentInput,
   OpenedAttachment,
+  InventoryCategory,
+  InventoryUnit,
+  InventoryPetLink,
+  InventoryItem,
+  CreateInventoryItemInput,
+  UpdateInventoryItemInput,
+  InventoryListQuery,
+  InventoryPage,
 } from './types';
+export type { InventoryRepository } from './inventory/inventory-repository';
 export type { AttachmentRepository } from './attachments/attachment-repository';
 export type { AppointmentRepository } from './appointments/appointment-repository';
 export type { InboxRepository } from './inbox/inbox-repository';

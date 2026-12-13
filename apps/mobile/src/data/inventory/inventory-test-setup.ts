@@ -1,0 +1,68 @@
+// Tests only: app code never imports this file.
+import { expect } from 'vitest';
+import type { Database } from '../database';
+import { DataError } from '../errors';
+import { addOtherOwnerPet, openReadyTestData } from '../testing/test-data';
+
+export const NOW = new Date('2026-12-11T02:00:00Z');
+
+export async function rejection(p: Promise<unknown>): Promise<DataError> {
+  try {
+    await p;
+  } catch (e) {
+    expect(e).toBeInstanceOf(DataError);
+    return e as DataError;
+  }
+  throw new Error('expected rejection');
+}
+
+export const fieldsOf = (e: DataError) =>
+  (e.details as { fields: Record<string, string[]> }).fields;
+
+export const archivePet = (db: Database, id: string) =>
+  db.write(['pets'], (c) =>
+    c.run('UPDATE pets SET archived_at = ? WHERE id = ?', [NOW.toISOString(), id]),
+  );
+
+export async function setupInventory() {
+  const data = await openReadyTestData({ now: NOW });
+  const rex = await data.pets.create({ name: 'Rex', species: 'DOG' });
+  const mochi = await data.pets.create({ name: 'Mochi', species: 'CAT' });
+  return { ...data, rex, mochi };
+}
+
+/** Another owner with one pet and one item of their own (opening batch and transaction too). */
+export async function addOtherOwnerItem(db: Database) {
+  const other = await addOtherOwnerPet(db);
+  const itemId = '01900000-0000-7000-8000-0000000000c1';
+  const batchId = '01900000-0000-7000-8000-0000000000c2';
+  const txId = '01900000-0000-7000-8000-0000000000c3';
+  const at = NOW.toISOString();
+  await db.write(['inventory_items', 'stock_batches', 'stock_transactions'], async (c) => {
+    await c.run(
+      `INSERT INTO inventory_items (id, owner_id, name, category, unit, created_at, updated_at)
+       VALUES (?, ?, 'Their food', 'FOOD', 'GRAM', ?, ?)`,
+      [itemId, other.ownerId, at, at],
+    );
+    await c.run(
+      `INSERT INTO inventory_pets (owner_id, item_id, pet_id, created_at) VALUES (?, ?, ?, ?)`,
+      [other.ownerId, itemId, other.petId, at],
+    );
+    await c.run(
+      `INSERT INTO stock_batches (id, owner_id, item_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [batchId, other.ownerId, itemId, at, at],
+    );
+    await c.run(
+      `INSERT INTO stock_transactions (id, owner_id, item_id, type, request_key, recorded_at)
+       VALUES (?, ?, ?, 'OPENING', ?, ?)`,
+      [txId, other.ownerId, itemId, txId, at],
+    );
+    await c.run(
+      `INSERT INTO stock_entries (id, owner_id, item_id, transaction_id, transaction_type, batch_id,
+         signed_quantity_milli) VALUES (?, ?, ?, ?, 'OPENING', ?, 5000)`,
+      ['01900000-0000-7000-8000-0000000000c4', other.ownerId, itemId, txId, batchId],
+    );
+  });
+  return { ...other, itemId };
+}

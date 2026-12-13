@@ -1,0 +1,385 @@
+import {
+  INVENTORY_CATEGORIES,
+  INVENTORY_UNITS,
+  fromMilli,
+  isRuleError,
+  normalizeItemName,
+  toMilli,
+  type FieldErrors,
+} from '@pawcare/core';
+import { readOwnedPetId } from '../care-records/care-record';
+import { recordChange } from '../change-log';
+import type { Database, TableName } from '../database';
+import type { DataDeps } from '../deps';
+import { conflict, notFound, validationFailed } from '../errors';
+import { UUID, badCursor, parsePageQuery } from '../paging';
+import { CHOOSE_CATEGORY, CHOOSE_ITEM_UNIT } from '../shape';
+import type { SqlConnection } from '../sql';
+import type {
+  CreateInventoryItemInput,
+  InventoryCategory,
+  InventoryItem,
+  InventoryListQuery,
+  InventoryPage,
+  InventoryPetLink,
+  InventoryUnit,
+  UpdateInventoryItemInput,
+} from '../types';
+import { parseCreateInventoryItemInput, parseUpdateInventoryItemInput } from './inventory-input';
+
+export const INVENTORY_CONFLICT_MESSAGE =
+  'This item was changed elsewhere. Review the latest version and try again.';
+export const UNIT_FIXED_MESSAGE =
+  "The unit can't change once an item has stock records. Add a new item instead.";
+
+const WRITE_TABLES: readonly TableName[] = [
+  'inventory_items',
+  'inventory_pets',
+  'stock_batches',
+  'stock_transactions',
+  'stock_entries',
+  'change_log',
+];
+
+export interface InventoryRepository {
+  /**
+   * Registers a household supply (IN-01): the item, its pet links, an opening batch and the
+   * `OPENING` transaction with its entry, and the change log, in one write. `initialQuantity`
+   * defaults to 0. Errors in order: shape (`VALIDATION_FAILED`), a pet that is unknown, another
+   * owner's or archived (`NOT_FOUND`), then every field error together (`VALIDATION_FAILED`).
+   */
+  create(input: CreateInventoryItemInput): Promise<InventoryItem>;
+  /** Unknown, malformed or another owner's → `NOT_FOUND`. */
+  get(id: string): Promise<InventoryItem>;
+  /**
+   * Changes the name, category and pet links (`petIds` replaces the set). The unit never changes:
+   * the same unit counts as no change, another is a field error. Nothing changed returns the item
+   * as it is. Errors in order: shape, `NOT_FOUND` (an unknown, another owner's or archived item, or
+   * a pet that is unknown, another owner's, or archived and not already linked), stale `version` (`CONFLICT` with `details.current`), then
+   * every field error together.
+   */
+  update(input: UpdateInventoryItemInput): Promise<InventoryItem>;
+  /**
+   * The owner's items by name (case-insensitive), then ID; default 20, at most 100. `petId`
+   * (archived pets allowed) lists the items linked to that pet.
+   */
+  list(query?: InventoryListQuery): Promise<InventoryPage>;
+}
+
+interface ItemRow {
+  id: string;
+  name: string;
+  category: InventoryCategory;
+  unit: InventoryUnit;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  physical_milli: number;
+}
+
+const SELECT_ITEM = `
+  SELECT i.id, i.name, i.category, i.unit, i.version, i.created_at, i.updated_at,
+         (SELECT COALESCE(sum(b.remaining_milli), 0) FROM stock_batches b
+          WHERE b.owner_id = i.owner_id AND b.item_id = i.id) AS physical_milli
+  FROM inventory_items i`;
+
+const LIST_ORDER = 'ORDER BY i.name COLLATE NOCASE ASC, i.id ASC';
+
+async function readPetLinks(
+  c: SqlConnection,
+  ownerId: string,
+  itemIds: string[],
+): Promise<Map<string, InventoryPetLink[]>> {
+  const links = new Map<string, InventoryPetLink[]>();
+  if (itemIds.length === 0) return links;
+  const rows = await c.all<{ item_id: string; id: string; name: string; archived: number }>(
+    `SELECT l.item_id, p.id, p.name, p.archived_at IS NOT NULL AS archived
+     FROM inventory_pets l JOIN pets p ON p.owner_id = l.owner_id AND p.id = l.pet_id
+     WHERE l.owner_id = ? AND l.item_id IN (${itemIds.map(() => '?').join(', ')})
+     ORDER BY p.name ASC, p.id ASC`,
+    [ownerId, ...itemIds],
+  );
+  for (const row of rows) {
+    const list = links.get(row.item_id) ?? [];
+    list.push({ id: row.id, name: row.name, archived: row.archived === 1 });
+    links.set(row.item_id, list);
+  }
+  return links;
+}
+
+async function toItems(
+  c: SqlConnection,
+  ownerId: string,
+  rows: ItemRow[],
+): Promise<InventoryItem[]> {
+  const links = await readPetLinks(
+    c,
+    ownerId,
+    rows.map((row) => row.id),
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    category: row.category,
+    unit: row.unit,
+    pets: links.get(row.id) ?? [],
+    physicalQuantity: fromMilli(row.physical_milli),
+    version: row.version,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+}
+
+/** One item of this owner, or `undefined`. */
+async function readItem(
+  c: SqlConnection,
+  ownerId: string,
+  id: string,
+): Promise<InventoryItem | undefined> {
+  if (!UUID.test(id)) return undefined;
+  const row = await c.get<ItemRow>(`${SELECT_ITEM} WHERE i.owner_id = ? AND i.id = ?`, [
+    ownerId,
+    id,
+  ]);
+  return row ? (await toItems(c, ownerId, [row]))[0] : undefined;
+}
+
+async function isArchived(c: SqlConnection, ownerId: string, id: string): Promise<boolean> {
+  const row = await c.get<{ archived: number }>(
+    'SELECT archived_at IS NOT NULL AS archived FROM inventory_items WHERE owner_id = ? AND id = ?',
+    [ownerId, id],
+  );
+  return row?.archived === 1;
+}
+
+/**
+ * The pets to link, once each. Each must be the owner's; an archived pet only if `keep` already
+ * holds it (a link made before the archive). Anything else is `NOT_FOUND`, naming nothing.
+ */
+async function resolvePets(
+  c: SqlConnection,
+  ownerId: string,
+  petIds: readonly string[],
+  keep: ReadonlySet<string> = new Set(),
+): Promise<string[]> {
+  const unique = [...new Set(petIds)];
+  for (const id of unique) {
+    if (!UUID.test(id)) throw notFound();
+    const pet = await c.get<{ archived: number }>(
+      'SELECT archived_at IS NOT NULL AS archived FROM pets WHERE owner_id = ? AND id = ?',
+      [ownerId, id],
+    );
+    if (!pet || (pet.archived === 1 && !keep.has(id))) throw notFound();
+  }
+  return unique;
+}
+
+function checkName(value: string, errors: FieldErrors): string {
+  const name = normalizeItemName(value);
+  if (isRuleError(name)) {
+    errors.name = [name.error];
+    return value;
+  }
+  return name;
+}
+
+function checkCategory(value: string, errors: FieldErrors): void {
+  if (!(INVENTORY_CATEGORIES as readonly string[]).includes(value))
+    errors.category = [CHOOSE_CATEGORY];
+}
+
+function isUnit(value: string): value is InventoryUnit {
+  return (INVENTORY_UNITS as readonly string[]).includes(value);
+}
+
+async function insertLinks(
+  c: SqlConnection,
+  ownerId: string,
+  itemId: string,
+  petIds: readonly string[],
+  at: string,
+): Promise<void> {
+  for (const petId of petIds) {
+    await c.run(
+      'INSERT INTO inventory_pets (owner_id, item_id, pet_id, created_at) VALUES (?, ?, ?, ?)',
+      [ownerId, itemId, petId, at],
+    );
+  }
+}
+
+export function createInventoryRepository(
+  db: Database,
+  deps: DataDeps,
+  ownerId: string,
+): InventoryRepository {
+  return {
+    async create(input) {
+      const dto = parseCreateInventoryItemInput(input);
+      return db.write(WRITE_TABLES, async (c) => {
+        const petIds = await resolvePets(c, ownerId, dto.petIds ?? []);
+
+        const errors: FieldErrors = {};
+        const name = checkName(dto.name, errors);
+        checkCategory(dto.category, errors);
+        const unitOk = isUnit(dto.unit);
+        if (!unitOk) errors.unit = [CHOOSE_ITEM_UNIT];
+        // With no valid unit the quantity is still checked as a measured amount, so its own
+        // error shows at the same time.
+        const milli = toMilli(dto.initialQuantity ?? 0, unitOk ? dto.unit : 'GRAM');
+        if (isRuleError(milli)) errors.initialQuantity = [milli.error];
+        if (Object.keys(errors).length > 0) throw validationFailed(errors);
+
+        const at = deps.now().toISOString();
+        const itemId = deps.newId();
+        await c.run(
+          `INSERT INTO inventory_items (id, owner_id, name, category, unit, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [itemId, ownerId, name, dto.category, dto.unit, at, at],
+        );
+        await insertLinks(c, ownerId, itemId, petIds, at);
+
+        const batchId = deps.newId();
+        await c.run(
+          `INSERT INTO stock_batches (id, owner_id, item_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?)`,
+          [batchId, ownerId, itemId, at, at],
+        );
+        const transactionId = deps.newId();
+        await c.run(
+          `INSERT INTO stock_transactions (id, owner_id, item_id, type, request_key, recorded_at)
+           VALUES (?, ?, ?, 'OPENING', ?, ?)`,
+          [transactionId, ownerId, itemId, transactionId, at],
+        );
+        // The entry's trigger adds the quantity to the batch.
+        await c.run(
+          `INSERT INTO stock_entries (id, owner_id, item_id, transaction_id, transaction_type,
+             batch_id, signed_quantity_milli) VALUES (?, ?, ?, ?, 'OPENING', ?, ?)`,
+          [deps.newId(), ownerId, itemId, transactionId, batchId, milli as number],
+        );
+
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'inventory_item',
+          entityId: itemId,
+          entityVersion: 1,
+          action: 'inventory_item.created',
+          fields: ['name', 'category', 'unit', 'petIds'],
+        });
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'stock_transaction',
+          entityId: transactionId,
+          entityVersion: 1,
+          action: 'stock_transaction.opening',
+          fields: ['quantity'],
+        });
+        return (await readItem(c, ownerId, itemId))!;
+      });
+    },
+
+    async get(id) {
+      const item = await db.read((c) => readItem(c, ownerId, id));
+      if (!item) throw notFound();
+      return item;
+    },
+
+    async update(input) {
+      const dto = parseUpdateInventoryItemInput(input);
+      return db.write(WRITE_TABLES, async (c) => {
+        const current = await readItem(c, ownerId, dto.id);
+        // An archived item (IN-04) is read-only history, as an archived pet's records are.
+        if (!current || (await isArchived(c, ownerId, current.id))) throw notFound();
+        const linked = new Set(current.pets.map((p) => p.id));
+        const petIds =
+          dto.petIds === undefined ? undefined : await resolvePets(c, ownerId, dto.petIds, linked);
+        if (dto.version !== current.version) throw conflict(INVENTORY_CONFLICT_MESSAGE, current);
+
+        const errors: FieldErrors = {};
+        const name = dto.name === undefined ? current.name : checkName(dto.name, errors);
+        const category = dto.category ?? current.category;
+        if (dto.category !== undefined) checkCategory(dto.category, errors);
+        if (dto.unit !== undefined && dto.unit !== current.unit) errors.unit = [UNIT_FIXED_MESSAGE];
+        if (Object.keys(errors).length > 0) throw validationFailed(errors);
+
+        const fields: string[] = [];
+        if (name !== current.name) fields.push('name');
+        if (category !== current.category) fields.push('category');
+        const added = petIds?.filter((id) => !linked.has(id)) ?? [];
+        const removed = petIds ? [...linked].filter((id) => !petIds.includes(id)) : [];
+        if (added.length > 0 || removed.length > 0) fields.push('petIds');
+        if (fields.length === 0) return current;
+
+        const at = deps.now().toISOString();
+        const { changes } = await c.run(
+          `UPDATE inventory_items SET name = ?, category = ?, version = version + 1, updated_at = ?
+           WHERE owner_id = ? AND id = ? AND version = ?`,
+          [name, category, at, ownerId, current.id, current.version],
+        );
+        if (changes === 0) throw conflict(INVENTORY_CONFLICT_MESSAGE, current);
+        for (const petId of removed) {
+          await c.run(
+            'DELETE FROM inventory_pets WHERE owner_id = ? AND item_id = ? AND pet_id = ?',
+            [ownerId, current.id, petId],
+          );
+        }
+        await insertLinks(c, ownerId, current.id, added, at);
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'inventory_item',
+          entityId: current.id,
+          entityVersion: current.version + 1,
+          action: 'inventory_item.updated',
+          fields,
+        });
+        return (await readItem(c, ownerId, current.id))!;
+      });
+    },
+
+    async list(query = {}) {
+      const { limit, cursor } = parsePageQuery(query);
+      return db.read(async (c) => {
+        let petId: string | null = null;
+        if (query.petId !== undefined) {
+          const owned = await readOwnedPetId(c, ownerId, query.petId);
+          if (owned === undefined) throw notFound();
+          petId = owned;
+        }
+        // Archived items (IN-04) are left out; a pet's list holds only the items linked to it.
+        const scope = `i.owner_id = ? AND i.archived_at IS NULL AND (? IS NULL OR EXISTS (
+          SELECT 1 FROM inventory_pets l
+          WHERE l.owner_id = i.owner_id AND l.item_id = i.id AND l.pet_id = ?))`;
+        let after: { name: string; id: string } | undefined;
+        if (cursor !== undefined) {
+          after = await c.get<{ name: string; id: string }>(
+            `SELECT i.name, i.id FROM inventory_items i WHERE ${scope} AND i.id = ?`,
+            [ownerId, petId, petId, cursor],
+          );
+          if (!after) throw badCursor();
+        }
+        const rows = await c.all<ItemRow>(
+          `${SELECT_ITEM}
+           WHERE ${scope}
+             AND (? IS NULL OR i.name > ? COLLATE NOCASE
+               OR (i.name = ? COLLATE NOCASE AND i.id > ?))
+           ${LIST_ORDER}
+           LIMIT ?`,
+          [
+            ownerId,
+            petId,
+            petId,
+            after?.id ?? null,
+            after?.name ?? null,
+            after?.name ?? null,
+            after?.id ?? null,
+            limit + 1,
+          ],
+        );
+        const page = rows.slice(0, limit);
+        return {
+          data: await toItems(c, ownerId, page),
+          nextCursor: rows.length > limit ? page[page.length - 1]!.id : null,
+        };
+      });
+    },
+  };
+}

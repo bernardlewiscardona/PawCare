@@ -112,3 +112,14 @@ export {
   normalizeProviderContact,
   overlapWarning,
 } from './appointment-rules.js';
+export {
+  DISCRETE_UNITS,
+  INVENTORY_CATEGORIES,
+  INVENTORY_UNITS,
+  MAX_QUANTITY_MILLI,
+  fromMilli,
+  isDiscreteUnit,
+  normalizeItemName,
+  toMilli,
+} from './inventory-rules.js';
+export type { InventoryCategory, InventoryUnit } from './inventory-rules.js';

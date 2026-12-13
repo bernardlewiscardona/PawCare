@@ -880,3 +880,59 @@ export interface OpenedAttachment {
   /** Deletes the copy; call it when the viewer closes. */
   close(): Promise<void>;
 }
+
+export type InventoryCategory = 'FOOD' | 'MEDICATION' | 'SUPPLEMENT' | 'SUPPLY';
+export type InventoryUnit = 'PIECE' | 'TABLET' | 'CAPSULE' | 'SACHET' | 'GRAM' | 'MILLILITER';
+
+/** A pet an item is linked to (IN-01); `archived` pets stay linked and readable. */
+export interface InventoryPetLink {
+  id: string;
+  name: string;
+  archived: boolean;
+}
+
+/** A household supply (IN-01). Quantities are in `unit`, exact to 3 decimals. */
+export interface InventoryItem {
+  id: string;
+  name: string;
+  category: InventoryCategory;
+  unit: InventoryUnit;
+  /** Sorted by name, then ID. */
+  pets: InventoryPetLink[];
+  /** The sum of every batch, expired included. Usable quantity arrives with IN-02. */
+  physicalQuantity: number;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateInventoryItemInput {
+  name: string;
+  category: InventoryCategory;
+  unit: InventoryUnit;
+  /** A number or decimal text as typed; 0 or more, at most 3 decimals. Defaults to 0. */
+  initialQuantity?: number | string;
+  petIds?: string[];
+}
+
+/** `unit` may be sent back unchanged (a whole form); a different unit is refused. */
+export interface UpdateInventoryItemInput {
+  id: string;
+  version: number;
+  name?: string;
+  category?: InventoryCategory;
+  unit?: InventoryUnit;
+  /** Replaces the whole set of links. */
+  petIds?: string[];
+}
+
+export interface InventoryListQuery {
+  petId?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface InventoryPage {
+  data: InventoryItem[];
+  nextCursor: string | null;
+}
