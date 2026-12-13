@@ -29,8 +29,8 @@ function checkQuantity(record: Record<string, unknown>, field: string, errors: F
   }
 }
 
-/** IN-04: the threshold is a quantity or `null`; the lead a number (its values are a field rule). */
-function checkSettings(record: Record<string, unknown>, errors: FieldErrors): void {
+/** IN-04: the threshold is a quantity or `null`; the lead a number (its values are field rules). */
+function checkSettingsShape(record: Record<string, unknown>, errors: FieldErrors): void {
   const { lowStockThreshold, expiryLeadDays } = record;
   if (lowStockThreshold !== null) checkQuantity(record, 'lowStockThreshold', errors);
   if (expiryLeadDays !== undefined && typeof expiryLeadDays !== 'number') {
@@ -64,7 +64,7 @@ export function parseCreateInventoryItemInput(input: unknown): CreateInventoryIt
   }
   checkQuantity(record, 'initialQuantity', errors);
   checkPetIds(record, errors);
-  checkSettings(record, errors);
+  checkSettingsShape(record, errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as CreateInventoryItemInput;
 }
@@ -83,7 +83,7 @@ export function parseUpdateInventoryItemInput(input: unknown): UpdateInventoryIt
     if (record[field] !== undefined && typeof record[field] !== 'string') errors[field] = [INVALID];
   }
   checkPetIds(record, errors);
-  checkSettings(record, errors);
+  checkSettingsShape(record, errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as UpdateInventoryItemInput;
 }
