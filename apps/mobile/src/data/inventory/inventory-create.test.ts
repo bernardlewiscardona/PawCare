@@ -62,6 +62,7 @@ describe('inventory: create', () => {
           status: 'UNKNOWN_EXPIRY',
         },
       ],
+      prescriptions: [],
     });
 
     const ledger = await db.read(async (c) => ({

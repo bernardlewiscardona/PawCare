@@ -17,7 +17,6 @@ import {
   archivePet,
   fieldsOf,
   ledgerCounts,
-  linkPrescription,
   rejection,
   setupInventory,
   voidRecord,
@@ -55,7 +54,10 @@ async function setupStock() {
       startsOn: '2026-12-01',
       scheduleMode: 'AS_NEEDED',
     });
-  return { ...data, item, A, X, B, U, prescribe };
+  /** Links a prescription to the item through the contract (IN-03-RX). */
+  const link = (prescriptionId: string) =>
+    data.prescriptions.update({ id: prescriptionId, version: 1, inventoryItemId: item.id });
+  return { ...data, item, A, X, B, U, prescribe, link };
 }
 
 const balances = (detail: {
@@ -218,9 +220,9 @@ describe('inventory: use', () => {
   });
 
   it('records the pet and prescription it was for', async () => {
-    const { inventory, db, item, rex, prescribe } = await setupStock();
+    const { inventory, db, item, rex, prescribe, link } = await setupStock();
     const rx = await prescribe(rex.id);
-    await linkPrescription(db, rx.id, item.id);
+    await link(rx.id);
     await inventory.use({ itemId: item.id, quantity: 1, petId: rex.id, prescriptionId: rx.id });
     const row = await db.read(async (c) => ({
       tx: await c.get(`SELECT pet_id, prescription_id FROM stock_transactions WHERE type = 'USE'`),
@@ -233,9 +235,9 @@ describe('inventory: use', () => {
   });
 
   it('allows a stopped prescription', async () => {
-    const { inventory, db, item, rex, prescribe } = await setupStock();
+    const { inventory, db, item, rex, prescribe, link } = await setupStock();
     const rx = await prescribe(rex.id);
-    await linkPrescription(db, rx.id, item.id);
+    await link(rx.id);
     await db.write(['prescriptions'], (c) =>
       c.run('UPDATE prescriptions SET stopped_at = ? WHERE record_id = ?', [
         NOW.toISOString(),
@@ -247,7 +249,7 @@ describe('inventory: use', () => {
   });
 
   it('reports every field error together', async () => {
-    const { inventory, db, item, mochi, X, prescribe, rex } = await setupStock();
+    const { inventory, db, item, mochi, X, prescribe, link, rex } = await setupStock();
     const unlinked = await prescribe(rex.id);
     const before = await ledgerCounts(db);
     const error = await rejection(
@@ -269,7 +271,7 @@ describe('inventory: use', () => {
     expect(await ledgerCounts(db)).toEqual(before);
 
     const forMochi = await prescribe(mochi.id);
-    await linkPrescription(db, forMochi.id, item.id);
+    await link(forMochi.id);
     const otherPet = await rejection(
       inventory.use({ itemId: item.id, quantity: 1, petId: rex.id, prescriptionId: forMochi.id }),
     );
@@ -289,12 +291,12 @@ describe('inventory: use', () => {
 
   it("answers not found for what it can't reach", async () => {
     const data = await setupStock();
-    const { inventory, db, deps, item, rex, mochi, prescribe } = data;
+    const { inventory, db, deps, item, rex, mochi, prescribe, link } = data;
     const other = await addOtherOwnerItem(db);
     const otherItem = await inventory.create({ name: 'Treats', category: 'FOOD', unit: 'GRAM' });
     const otherBatch = await addBatch(db, data.ownerId, otherItem.id, { quantityMilli: 1000 });
     const voided = await prescribe(rex.id);
-    await linkPrescription(db, voided.id, item.id);
+    await link(voided.id);
     await voidRecord(db, voided.id);
     const theirs = await createPrescriptionRepository(db, deps, other.ownerId).create({
       petId: other.petId,
@@ -304,7 +306,7 @@ describe('inventory: use', () => {
       scheduleMode: 'AS_NEEDED',
     });
     const forArchived = await prescribe(mochi.id);
-    await linkPrescription(db, forArchived.id, item.id);
+    await link(forArchived.id);
     await archivePet(db, mochi.id);
     await db.write(['inventory_pets'], (c) =>
       c.run(

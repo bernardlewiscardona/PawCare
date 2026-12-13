@@ -50,7 +50,7 @@ describe('inventory: update', () => {
       version: 2,
       updatedAt: LATER.toISOString(),
     });
-    const { batches: _batches, ...read } = await later.get(item.id);
+    const { batches: _batches, prescriptions: _prescriptions, ...read } = await later.get(item.id);
     expect(read).toEqual(updated);
     const log = await db.read((c) =>
       c.get(

@@ -935,9 +935,22 @@ export interface StockBatch {
   status: BatchExpiryStatus;
 }
 
+/** A prescription linked to this supply that `use` accepts (IN-03-RX). */
+export interface LinkedPrescription {
+  id: string;
+  petId: string;
+  petName: string;
+  medicationName: string;
+}
+
 /** An item with its batches: earliest expiry first, unknown last, then created, then ID. */
 export interface InventoryItemDetail extends InventoryItem {
   batches: StockBatch[];
+  /**
+   * IN-03-RX: the prescriptions linked to this supply that aren't voided and whose pet isn't
+   * archived (stopped and ended ones included), by medication name (case-insensitive), then ID.
+   */
+  prescriptions: LinkedPrescription[];
 }
 
 export interface CreateInventoryItemInput {
