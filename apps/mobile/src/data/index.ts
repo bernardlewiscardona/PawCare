@@ -84,6 +84,8 @@ export type {
   InventoryItemDetail,
   RestockInput,
   UseStockInput,
+  DisposeStockInput,
+  AdjustStockInput,
   StockBatch,
   BatchExpiryStatus,
   CreateInventoryItemInput,

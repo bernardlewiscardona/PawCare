@@ -1,11 +1,24 @@
-import { allocateUse, isRuleError, toPositiveMilli, type FieldErrors } from '@pawcare/core';
+import {
+  allocateUse,
+  isRuleError,
+  normalizeStockReason,
+  toPositiveMilli,
+  toSignedMilli,
+  type FieldErrors,
+  type RuleError,
+} from '@pawcare/core';
 import { ownerToday } from '../care-records/care-record';
 import { recordChange } from '../change-log';
 import type { DataDeps } from '../deps';
 import { conflict, notFound, validationFailed } from '../errors';
 import { UUID } from '../paging';
 import type { SqlConnection } from '../sql';
-import type { InventoryItemDetail, UseStockInput } from '../types';
+import type {
+  AdjustStockInput,
+  DisposeStockInput,
+  InventoryItemDetail,
+  UseStockInput,
+} from '../types';
 import { isArchived, readItemDetail } from './inventory-repository';
 
 // IN-03: use, disposal, adjustment and reversal are new ledger transactions; earlier ones never
@@ -208,4 +221,86 @@ export async function recordUse(
     fields,
   });
   return (await readItemDetail(c, ownerId, item.id, today))!;
+}
+
+/**
+ * A disposal or adjustment of one batch: the item and batch (`NOT_FOUND`), the amount and reason
+ * (field errors together), then the batch can't end below zero (`CONFLICT`).
+ */
+async function recordBatchChange(
+  c: SqlConnection,
+  deps: DataDeps,
+  ownerId: string,
+  change: {
+    itemId: string;
+    batchId: string;
+    reason: string;
+    type: 'DISPOSE' | 'ADJUST';
+    field: 'quantity' | 'change';
+    /** The signed thousandths to add to the batch, or the rule's error. */
+    toMilli: (item: InventoryItemDetail) => number | RuleError;
+  },
+): Promise<InventoryItemDetail> {
+  const today = await ownerToday(c, ownerId, deps);
+  const item = await loadWritableItem(c, ownerId, change.itemId, today);
+  const batch = await readBatch(c, ownerId, item.id, change.batchId);
+  if (!batch) throw notFound();
+
+  const errors: FieldErrors = {};
+  const milli = change.toMilli(item);
+  if (isRuleError(milli)) errors[change.field] = [milli.error];
+  const reason = normalizeStockReason(change.reason);
+  if (isRuleError(reason)) errors.reason = [reason.error];
+  if (isRuleError(milli) || isRuleError(reason)) throw validationFailed(errors);
+  if (batch.remaining_milli + milli < 0) throw conflict(NOT_ENOUGH_STOCK_MESSAGE, item);
+
+  const transactionId = await insertTransaction(c, deps, {
+    ownerId,
+    itemId: item.id,
+    type: change.type,
+    reason,
+    entries: [{ batchId: batch.id, milli }],
+  });
+  await recordChange(c, deps, {
+    ownerId,
+    entityType: 'stock_transaction',
+    entityId: transactionId,
+    entityVersion: 1,
+    action: `stock_transaction.${change.type.toLowerCase()}`,
+    fields: ['batchId', change.field, 'reason'],
+  });
+  return (await readItemDetail(c, ownerId, item.id, today))!;
+}
+
+/** Records stock thrown away (IN-03); see `InventoryRepository.dispose`. */
+export function recordDispose(
+  c: SqlConnection,
+  deps: DataDeps,
+  ownerId: string,
+  dto: DisposeStockInput,
+): Promise<InventoryItemDetail> {
+  return recordBatchChange(c, deps, ownerId, {
+    ...dto,
+    type: 'DISPOSE',
+    field: 'quantity',
+    toMilli: (item) => {
+      const milli = toPositiveMilli(dto.quantity, item.unit);
+      return isRuleError(milli) ? milli : -milli;
+    },
+  });
+}
+
+/** Corrects a batch's count (IN-03); see `InventoryRepository.adjust`. */
+export function recordAdjust(
+  c: SqlConnection,
+  deps: DataDeps,
+  ownerId: string,
+  dto: AdjustStockInput,
+): Promise<InventoryItemDetail> {
+  return recordBatchChange(c, deps, ownerId, {
+    ...dto,
+    type: 'ADJUST',
+    field: 'change',
+    toMilli: (item) => toSignedMilli(dto.change, item.unit),
+  });
 }
