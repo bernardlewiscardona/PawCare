@@ -83,6 +83,7 @@ export type {
   InventoryItem,
   InventoryItemDetail,
   RestockInput,
+  UseStockInput,
   StockBatch,
   BatchExpiryStatus,
   CreateInventoryItemInput,
@@ -92,6 +93,13 @@ export type {
 } from './types';
 export type { InventoryRepository } from './inventory/inventory-repository';
 export { EXPIRED_RESTOCK_MESSAGE } from './inventory/inventory-repository';
+export {
+  EXPIRED_BATCH_MESSAGE,
+  NOT_ENOUGH_STOCK_MESSAGE,
+  PET_NOT_LINKED_MESSAGE,
+  PRESCRIPTION_NOT_LINKED_MESSAGE,
+  PRESCRIPTION_OTHER_PET_MESSAGE,
+} from './inventory/stock-movements';
 export type { AttachmentRepository } from './attachments/attachment-repository';
 export type { AppointmentRepository } from './appointments/appointment-repository';
 export type { InboxRepository } from './inbox/inbox-repository';

@@ -2,7 +2,12 @@ import type { FieldErrors } from '@pawcare/core';
 import { validationFailed } from '../errors';
 import { checkIdAndVersion } from '../medical/medical-input';
 import { INVALID, REQUIRED, asRecord, rejectUnknown } from '../shape';
-import type { CreateInventoryItemInput, RestockInput, UpdateInventoryItemInput } from '../types';
+import type {
+  CreateInventoryItemInput,
+  RestockInput,
+  UpdateInventoryItemInput,
+  UseStockInput,
+} from '../types';
 
 function checkPetIds(record: Record<string, unknown>, errors: FieldErrors): void {
   const { petIds } = record;
@@ -74,4 +79,32 @@ export function parseRestockInput(input: unknown): RestockInput {
   }
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as RestockInput;
+}
+
+/** `itemId` and the given keys must be strings; a missing one is `REQUIRED`. */
+function checkIds(
+  record: Record<string, unknown>,
+  required: readonly string[],
+  optional: readonly string[],
+  errors: FieldErrors,
+): void {
+  for (const field of required) {
+    if (record[field] === undefined) errors[field] = [REQUIRED];
+    else if (typeof record[field] !== 'string') errors[field] = [INVALID];
+  }
+  for (const field of optional) {
+    if (record[field] !== undefined && typeof record[field] !== 'string') errors[field] = [INVALID];
+  }
+}
+
+/** The shape of a use (IN-03); quantity, batch, pet and prescription rules run afterwards. */
+export function parseUseStockInput(input: unknown): UseStockInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['itemId', 'quantity', 'batchId', 'petId', 'prescriptionId'], errors);
+  checkIds(record, ['itemId'], ['batchId', 'petId', 'prescriptionId'], errors);
+  if (record.quantity === undefined) errors.quantity = [REQUIRED];
+  else checkQuantity(record, 'quantity', errors);
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as UseStockInput;
 }

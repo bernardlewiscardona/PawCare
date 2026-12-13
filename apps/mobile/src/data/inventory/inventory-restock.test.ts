@@ -6,28 +6,18 @@ import {
   NOW,
   addOtherOwnerItem,
   fieldsOf,
+  ledgerCounts,
   rejection,
   setupInventory,
 } from './inventory-test-setup';
 
 // NOW is 2026-12-11T02:00:00Z and the owner lives in Asia/Manila: today is 2026-12-11.
 
-type Setup = Awaited<ReturnType<typeof setupInventory>>;
-
 async function setupFood() {
   const data = await setupInventory();
   const item = await data.inventory.create({ name: 'Kibble', category: 'FOOD', unit: 'GRAM' });
   return { ...data, item };
 }
-
-const counts = (db: Setup['db']) =>
-  db.read(async (c) => {
-    const out: Record<string, number> = {};
-    for (const t of ['stock_batches', 'stock_transactions', 'stock_entries', 'change_log']) {
-      out[t] = (await c.get<{ n: number }>(`SELECT count(*) AS n FROM ${t}`))!.n;
-    }
-    return out;
-  });
 
 describe('inventory: restock', () => {
   it('adds a batch, a RESTOCK transaction and its entry in one write', async () => {
@@ -127,13 +117,13 @@ describe('inventory: restock', () => {
 
   it('asks for confirmation before recording expired stock', async () => {
     const { inventory, db, item } = await setupFood();
-    const before = await counts(db);
+    const before = await ledgerCounts(db);
     const e = await rejection(
       inventory.restock({ itemId: item.id, quantity: 4, expiresOn: '2026-12-10' }),
     );
     expect(e.code).toBe(ErrorCode.VALIDATION_FAILED);
     expect(fieldsOf(e)).toEqual({ expiresOn: [EXPIRED_RESTOCK_MESSAGE] });
-    expect(await counts(db)).toEqual(before);
+    expect(await ledgerCounts(db)).toEqual(before);
 
     const saved = await inventory.restock({
       itemId: item.id,
@@ -195,7 +185,7 @@ describe('inventory: restock', () => {
 
   it('reports every field error together and writes nothing', async () => {
     const { inventory, db, item } = await setupFood();
-    const before = await counts(db);
+    const before = await ledgerCounts(db);
     const e = await rejection(
       inventory.restock({
         itemId: item.id,
@@ -210,7 +200,7 @@ describe('inventory: restock', () => {
       batchLabel: ['Enter a label of 1–100 characters.'],
       expiresOn: ['Enter a valid date.'],
     });
-    expect(await counts(db)).toEqual(before);
+    expect(await ledgerCounts(db)).toEqual(before);
 
     const tabs = await inventory.create({ name: 'Pills', category: 'MEDICATION', unit: 'TABLET' });
     const whole = await rejection(inventory.restock({ itemId: tabs.id, quantity: '1.5' }));
@@ -247,7 +237,7 @@ describe('inventory: restock', () => {
         archived.id,
       ]),
     );
-    const before = await counts(db);
+    const before = await ledgerCounts(db);
     for (const itemId of [
       'not-a-uuid',
       '01900000-0000-7000-8000-0000000000ff',
@@ -257,7 +247,7 @@ describe('inventory: restock', () => {
       const e = await rejection(inventory.restock({ itemId, quantity: 1 }));
       expect(e.code).toBe(ErrorCode.NOT_FOUND);
     }
-    expect(await counts(db)).toEqual(before);
+    expect(await ledgerCounts(db)).toEqual(before);
     const theirs = await db.read((c) =>
       c.get<{ remaining_milli: number }>(
         'SELECT remaining_milli FROM stock_batches WHERE item_id = ?',

@@ -104,3 +104,32 @@ export async function addBatch(
   });
   return batchId;
 }
+
+/** Tests only: row counts of the ledger tables and the change log, to prove nothing was written. */
+export const ledgerCounts = (db: Database) =>
+  db.read(async (c) => {
+    const out: Record<string, number> = {};
+    for (const t of ['stock_batches', 'stock_transactions', 'stock_entries', 'change_log']) {
+      out[t] = (await c.get<{ n: number }>(`SELECT count(*) AS n FROM ${t}`))!.n;
+    }
+    return out;
+  });
+
+/** Tests only: links a prescription to a supply. The data contract can't set this link yet. */
+export const linkPrescription = (db: Database, prescriptionId: string, itemId: string) =>
+  db.write(['prescriptions'], (c) =>
+    c.run('UPDATE prescriptions SET inventory_item_id = ? WHERE record_id = ?', [
+      itemId,
+      prescriptionId,
+    ]),
+  );
+
+/** Tests only: voids a care record straight in the database. */
+export const voidRecord = (db: Database, recordId: string) =>
+  db.write(['care_records'], (c) =>
+    c.run(
+      `UPDATE care_records SET status = 'VOIDED', voided_at = ?, void_reason = 'Entered twice'
+       WHERE id = ?`,
+      [NOW.toISOString(), recordId],
+    ),
+  );

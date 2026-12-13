@@ -1,0 +1,211 @@
+import { allocateUse, isRuleError, toPositiveMilli, type FieldErrors } from '@pawcare/core';
+import { ownerToday } from '../care-records/care-record';
+import { recordChange } from '../change-log';
+import type { DataDeps } from '../deps';
+import { conflict, notFound, validationFailed } from '../errors';
+import { UUID } from '../paging';
+import type { SqlConnection } from '../sql';
+import type { InventoryItemDetail, UseStockInput } from '../types';
+import { isArchived, readItemDetail } from './inventory-repository';
+
+// IN-03: use, disposal, adjustment and reversal are new ledger transactions; earlier ones never
+// change. Each entry's trigger moves its batch's balance, and `remaining_milli >= 0` is the
+// backstop: the checks below refuse first, with the refreshed item for the screen.
+
+/** `CONFLICT` when a batch (or the item's usable stock) holds less than asked. */
+export const NOT_ENOUGH_STOCK_MESSAGE =
+  'Not enough stock. Review the current balance and try again.';
+/** On `batchId` when a use names an expired batch. */
+export const EXPIRED_BATCH_MESSAGE = 'This batch has expired. Dispose of it instead.';
+/** On `petId` when the pet isn't one of the item's linked pets. */
+export const PET_NOT_LINKED_MESSAGE = "This pet isn't linked to this supply.";
+/** On `prescriptionId` when the prescription names another item, or none. */
+export const PRESCRIPTION_NOT_LINKED_MESSAGE = "This prescription isn't linked to this supply.";
+/** On `prescriptionId` when it belongs to a pet other than `petId`. */
+export const PRESCRIPTION_OTHER_PET_MESSAGE = 'This prescription is for another pet.';
+
+export type MovementType = 'USE' | 'DISPOSE' | 'ADJUST' | 'REVERSE';
+
+interface BatchRow {
+  id: string;
+  expires_on: string | null;
+  remaining_milli: number;
+}
+
+/** The item with its batches, for a write: unknown, another owner's or archived → `NOT_FOUND`. */
+export async function loadWritableItem(
+  c: SqlConnection,
+  ownerId: string,
+  itemId: string,
+  today: string,
+): Promise<InventoryItemDetail> {
+  const item = await readItemDetail(c, ownerId, itemId, today);
+  // An archived item (IN-04) is read-only history.
+  if (!item || (await isArchived(c, ownerId, item.id))) throw notFound();
+  return item;
+}
+
+/** One batch of this item, empty or not, or `undefined`. */
+export async function readBatch(
+  c: SqlConnection,
+  ownerId: string,
+  itemId: string,
+  batchId: string,
+): Promise<BatchRow | undefined> {
+  if (!UUID.test(batchId)) return undefined;
+  return c.get<BatchRow>(
+    `SELECT id, expires_on, remaining_milli FROM stock_batches
+     WHERE owner_id = ? AND item_id = ? AND id = ?`,
+    [ownerId, itemId, batchId],
+  );
+}
+
+/**
+ * Inserts a transaction and one entry per batch (`milli` is signed); the entries' trigger moves the
+ * balances. `request_key` is the transaction's own ID. Returns that ID.
+ */
+export async function insertTransaction(
+  c: SqlConnection,
+  deps: DataDeps,
+  row: {
+    ownerId: string;
+    itemId: string;
+    type: MovementType;
+    reason?: string | null;
+    petId?: string | null;
+    prescriptionId?: string | null;
+    reversesTransactionId?: string | null;
+    entries: readonly { batchId: string; milli: number }[];
+  },
+): Promise<string> {
+  const id = deps.newId();
+  await c.run(
+    `INSERT INTO stock_transactions (id, owner_id, item_id, type, reason, pet_id, prescription_id,
+       reverses_transaction_id, request_key, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      row.ownerId,
+      row.itemId,
+      row.type,
+      row.reason ?? null,
+      row.petId ?? null,
+      row.prescriptionId ?? null,
+      row.reversesTransactionId ?? null,
+      id,
+      deps.now().toISOString(),
+    ],
+  );
+  for (const entry of row.entries) {
+    await c.run(
+      `INSERT INTO stock_entries (id, owner_id, item_id, transaction_id, transaction_type,
+         batch_id, signed_quantity_milli) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [deps.newId(), row.ownerId, row.itemId, id, row.type, entry.batchId, entry.milli],
+    );
+  }
+  return id;
+}
+
+/** The owner's active pet, or `NOT_FOUND`. */
+async function checkPet(c: SqlConnection, ownerId: string, petId: string): Promise<void> {
+  if (!UUID.test(petId)) throw notFound();
+  const pet = await c.get<{ archived: number }>(
+    'SELECT archived_at IS NOT NULL AS archived FROM pets WHERE owner_id = ? AND id = ?',
+    [ownerId, petId],
+  );
+  if (!pet || pet.archived === 1) throw notFound();
+}
+
+/** The owner's prescription that isn't voided (stopped is fine), or `NOT_FOUND`. */
+async function readPrescription(
+  c: SqlConnection,
+  ownerId: string,
+  prescriptionId: string,
+): Promise<{ pet_id: string; inventory_item_id: string | null }> {
+  if (!UUID.test(prescriptionId)) throw notFound();
+  const row = await c.get<{ pet_id: string; inventory_item_id: string | null }>(
+    `SELECT p.pet_id, p.inventory_item_id FROM prescriptions p
+     JOIN care_records r ON r.owner_id = p.owner_id AND r.id = p.record_id
+     WHERE p.owner_id = ? AND p.record_id = ? AND r.status = 'ACTIVE'`,
+    [ownerId, prescriptionId],
+  );
+  if (!row) throw notFound();
+  return row;
+}
+
+/** Records stock used (IN-03); see `InventoryRepository.use`. */
+export async function recordUse(
+  c: SqlConnection,
+  deps: DataDeps,
+  ownerId: string,
+  dto: UseStockInput,
+): Promise<InventoryItemDetail> {
+  const today = await ownerToday(c, ownerId, deps);
+  const item = await loadWritableItem(c, ownerId, dto.itemId, today);
+  let batch: BatchRow | undefined;
+  if (dto.batchId !== undefined) {
+    batch = await readBatch(c, ownerId, item.id, dto.batchId);
+    if (!batch) throw notFound();
+  }
+  if (dto.petId !== undefined) await checkPet(c, ownerId, dto.petId);
+  const prescription =
+    dto.prescriptionId === undefined
+      ? undefined
+      : await readPrescription(c, ownerId, dto.prescriptionId);
+
+  const errors: FieldErrors = {};
+  const milli = toPositiveMilli(dto.quantity, item.unit);
+  if (isRuleError(milli)) errors.quantity = [milli.error];
+  if (batch && batch.expires_on !== null && batch.expires_on < today) {
+    errors.batchId = [EXPIRED_BATCH_MESSAGE];
+  }
+  if (dto.petId !== undefined && !item.pets.some((p) => p.id === dto.petId)) {
+    errors.petId = [PET_NOT_LINKED_MESSAGE];
+  }
+  if (prescription && prescription.inventory_item_id !== item.id) {
+    errors.prescriptionId = [PRESCRIPTION_NOT_LINKED_MESSAGE];
+  } else if (prescription && dto.petId !== undefined && prescription.pet_id !== dto.petId) {
+    errors.prescriptionId = [PRESCRIPTION_OTHER_PET_MESSAGE];
+  }
+  if (isRuleError(milli) || Object.keys(errors).length > 0) throw validationFailed(errors);
+
+  let taken: { batchId: string; milli: number }[] | null;
+  if (batch) {
+    taken = batch.remaining_milli >= milli ? [{ batchId: batch.id, milli }] : null;
+  } else {
+    // IN-02's batch order: earliest expiry first, unknown expiry last.
+    const usable = await c.all<{ id: string; remaining_milli: number }>(
+      `SELECT id, remaining_milli FROM stock_batches
+       WHERE owner_id = ? AND item_id = ? AND remaining_milli > 0
+         AND (expires_on IS NULL OR expires_on >= ?)
+       ORDER BY expires_on IS NULL, expires_on, created_at, id`,
+      [ownerId, item.id, today],
+    );
+    taken = allocateUse(
+      usable.map((row) => ({ id: row.id, remainingMilli: row.remaining_milli })),
+      milli,
+    );
+  }
+  if (!taken) throw conflict(NOT_ENOUGH_STOCK_MESSAGE, item);
+
+  const transactionId = await insertTransaction(c, deps, {
+    ownerId,
+    itemId: item.id,
+    type: 'USE',
+    petId: dto.petId,
+    prescriptionId: dto.prescriptionId,
+    entries: taken.map((t) => ({ batchId: t.batchId, milli: -t.milli })),
+  });
+  const fields = ['quantity'];
+  if (dto.batchId !== undefined) fields.push('batchId');
+  if (dto.petId !== undefined) fields.push('petId');
+  if (dto.prescriptionId !== undefined) fields.push('prescriptionId');
+  await recordChange(c, deps, {
+    ownerId,
+    entityType: 'stock_transaction',
+    entityId: transactionId,
+    entityVersion: 1,
+    action: 'stock_transaction.use',
+    fields,
+  });
+  return (await readItemDetail(c, ownerId, item.id, today))!;
+}
