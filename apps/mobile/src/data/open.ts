@@ -35,6 +35,10 @@ import {
   type AttachmentRepository,
 } from './attachments/attachment-repository';
 import type { AttachmentFiles } from './attachments/files';
+import {
+  createInventoryRepository,
+  type InventoryRepository,
+} from './inventory/inventory-repository';
 import type { SqlConnection } from './sql';
 
 export const DB_NAME = 'pawcare.db';
@@ -80,6 +84,7 @@ export interface PawCareData {
   inbox: InboxRepository;
   appointments: AppointmentRepository;
   attachments: AttachmentRepository;
+  inventory: InventoryRepository;
   subscribe: Database['subscribe'];
   close(): Promise<void>;
 }
@@ -247,6 +252,7 @@ export async function openPawCareData(env: OpenEnv): Promise<OpenResult> {
         inbox: createInboxRepository(db, deps, ownerId),
         appointments: createAppointmentRepository(db, deps, ownerId),
         attachments,
+        inventory: createInventoryRepository(db, deps, ownerId),
         subscribe: db.subscribe,
         // Queued, so work already started finishes before the connection closes.
         close: () => db.read(() => open.close()),

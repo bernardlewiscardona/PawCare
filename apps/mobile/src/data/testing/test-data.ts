@@ -39,6 +39,10 @@ import {
   createAttachmentRepository,
   type AttachmentRepository,
 } from '../attachments/attachment-repository';
+import {
+  createInventoryRepository,
+  type InventoryRepository,
+} from '../inventory/inventory-repository';
 import { createMemoryFiles, type MemoryFiles } from './memory-files';
 import { openNodeConnection } from './node-sqlite';
 
@@ -59,6 +63,7 @@ export async function openTestData(options: { now?: Date } = {}): Promise<{
   inbox: InboxRepository;
   appointments: AppointmentRepository;
   attachments: AttachmentRepository;
+  inventory: InventoryRepository;
   files: MemoryFiles;
   ownerId: string;
 }> {
@@ -90,6 +95,7 @@ export async function openTestData(options: { now?: Date } = {}): Promise<{
     inbox: createInboxRepository(db, deps, ownerId),
     appointments: createAppointmentRepository(db, deps, ownerId),
     attachments: createAttachmentRepository(db, deps, ownerId, files),
+    inventory: createInventoryRepository(db, deps, ownerId),
     files,
     ownerId,
   };

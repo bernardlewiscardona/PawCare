@@ -12,7 +12,9 @@ export interface ChangeEntry {
     | 'custom_reminder'
     | 'reminder_occurrence'
     | 'file_asset'
-    | 'attachment';
+    | 'attachment'
+    | 'inventory_item'
+    | 'stock_transaction';
   entityId: string;
   entityVersion: number;
   action: string;

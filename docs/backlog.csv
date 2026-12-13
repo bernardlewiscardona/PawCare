@@ -22,7 +22,7 @@ PF-04-APP,"Archive, restore and turn-reminders-on screens on the phone data laye
 PF-PHOTO,Pet photo and owner avatar on the phone,Task,PF,Medium,Proposed,MR-02 PF-01 PF-02,docs/spec/epics/PF.md
 MR-01,Record a medical event,User Story,MR,High,Done,PF-02,docs/spec/epics/MR.md
 MR-01-APP,Medical event screens on the phone data layer,Task,MR,High,Proposed,MR-01 LOCAL-01,docs/spec/epics/MR.md
-MR-02,Attach medical documents,User Story,MR,High,In Review,FN-01 MR-01,docs/spec/epics/MR.md
+MR-02,Attach medical documents,User Story,MR,High,Done,FN-01 MR-01,docs/spec/epics/MR.md
 MR-02-APP,"Attach (camera or file), attachment list with retry/remove, and in-app viewer on the phone data layer",Task,MR,High,Proposed,MR-02 LOCAL-01,docs/spec/epics/MR.md
 MR-03,Browse the unified pet health timeline,User Story,MR,High,Done,MR-01 VC-01 VC-02,docs/spec/epics/MR.md
 MR-03-APP,Health timeline screen on the phone data layer,Task,MR,High,Proposed,MR-03 MR-03-AP LOCAL-01,docs/spec/epics/MR.md
@@ -65,7 +65,8 @@ RM-03-APP,Custom reminder form and list on the phone data layer,Task,RM,Medium,P
 RM-04,Review and act on reminder occurrences,User Story,RM,High,Done,RM-02 RM-03,docs/spec/epics/RM.md
 RM-04-AP,Appointment snooze limit and actions in the reminder inbox,Task,RM,High,Done,RM-04 RM-02-AP,docs/spec/epics/RM.md
 RM-04-APP,Reminder inbox screen and badge on the phone data layer,Task,RM,High,Proposed,RM-04 LOCAL-01,docs/spec/epics/RM.md
-IN-01,Register household pet supplies,User Story,IN,Medium,Proposed,FN-01 PF-02,docs/spec/epics/IN.md
+IN-01,Register household pet supplies,User Story,IN,Medium,In Review,FN-01 PF-02,docs/spec/epics/IN.md
+IN-01-APP,Supply item form and list on the phone data layer,Task,IN,Medium,Proposed,IN-01 LOCAL-01,docs/spec/epics/IN.md
 IN-02,Add stock and track expiry batches,User Story,IN,Medium,Proposed,IN-01,docs/spec/epics/IN.md
 IN-03,"Record use, disposal, and stock corrections",User Story,IN,Medium,Proposed,IN-02,docs/spec/epics/IN.md
 IN-04,Configure low-stock and expiry alerts,User Story,IN,Medium,Proposed,IN-01 IN-02 IN-03 RM-02,docs/spec/epics/IN.md

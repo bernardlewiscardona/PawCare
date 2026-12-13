@@ -21,6 +21,11 @@ export type TableName =
   | 'appointments'
   | 'file_assets'
   | 'attachments'
+  | 'inventory_items'
+  | 'inventory_pets'
+  | 'stock_batches'
+  | 'stock_transactions'
+  | 'stock_entries'
   | 'change_log';
 
 export interface Database {

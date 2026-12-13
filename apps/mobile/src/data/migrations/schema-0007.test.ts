@@ -70,6 +70,16 @@ const addTime = (cols: Record<string, SqlValue> = {}) =>
 
 describe('prescriptions', () => {
   it('accepts a full row', async () => {
+    // Since 0015 the linked item must exist and be the owner's.
+    await insert('inventory_items', {
+      id: '01900000-0000-7000-8000-0000000000aa',
+      owner_id: OWNER,
+      name: 'Amoxicillin',
+      category: 'MEDICATION',
+      unit: 'TABLET',
+      created_at: NOW,
+      updated_at: NOW,
+    });
     await addPrescription({
       prescriber_name: 'Dr Cruz',
       ends_on: '2026-12-14',
