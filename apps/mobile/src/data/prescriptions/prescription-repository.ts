@@ -118,13 +118,14 @@ interface PrescriptionRow {
   follows_owner_zone: number;
   stopped_at: string | null;
   schedule_version: number;
+  inventory_item_id: string | null;
 }
 
 const SELECT_PRESCRIPTION = `
   SELECT r.id, r.pet_id, r.status, r.provenance, r.void_reason, r.voided_at, r.version,
          r.created_at, r.updated_at, p.medication_name, p.dose_instructions, p.prescriber_name,
          p.starts_on, p.ends_on, p.schedule_mode, p.time_zone, p.follows_owner_zone,
-         p.stopped_at, p.schedule_version
+         p.stopped_at, p.schedule_version, p.inventory_item_id
   FROM care_records r
   JOIN prescriptions p ON p.owner_id = r.owner_id AND p.record_id = r.id`;
 
@@ -160,6 +161,7 @@ async function toPrescriptions(
     timeZone: row.time_zone,
     followsOwnerZone: row.follows_owner_zone === 1,
     stoppedAt: row.stopped_at,
+    inventoryItemId: row.inventory_item_id,
     lifecycle: prescriptionLifecycle(
       { startsOn: row.starts_on, endsOn: row.ends_on, stoppedAt: row.stopped_at },
       localDate(row.time_zone, now),
@@ -377,6 +379,26 @@ export async function readPrescriptions(
   return new Map(prescriptions.map((p) => [p.id, p]));
 }
 
+/**
+ * IN-03-RX: the supply a prescription may link to. `NOT_FOUND`, naming nothing, unless `itemId` is
+ * `keep` (the link already held, kept through a later archive) or one of the owner's items that
+ * isn't archived. Any category and any pet links will do.
+ */
+async function checkLinkableItem(
+  c: SqlConnection,
+  ownerId: string,
+  itemId: string,
+  keep: string | null,
+): Promise<void> {
+  if (itemId === keep) return;
+  if (!UUID.test(itemId)) throw notFound();
+  const item = await c.get<{ id: string }>(
+    'SELECT id FROM inventory_items WHERE owner_id = ? AND id = ? AND archived_at IS NULL',
+    [ownerId, itemId],
+  );
+  if (!item) throw notFound();
+}
+
 async function readRows(c: SqlConnection, ownerId: string, id: string): Promise<PrescriptionRow[]> {
   return c.all<PrescriptionRow>(`${SELECT_PRESCRIPTION} WHERE r.owner_id = ? AND r.id = ?`, [
     ownerId,
@@ -413,6 +435,9 @@ export function createPrescriptionRepository(
         async (c) => {
           const pet = await readActivePet(c, ownerId, dto.petId);
           if (!pet) throw notFound();
+          if (dto.inventoryItemId !== undefined) {
+            await checkLinkableItem(c, ownerId, dto.inventoryItemId, null);
+          }
           const input = normalizePrescription(dto);
           const birth = beforeBirthWarning(pet, input.startsOn);
           if (birth !== null && dto.confirmBeforeBirth !== true) {
@@ -435,8 +460,9 @@ export function createPrescriptionRepository(
           });
           await c.run(
             `INSERT INTO prescriptions (record_id, owner_id, pet_id, medication_name, dose_instructions,
-               prescriber_name, starts_on, ends_on, schedule_mode, time_zone, follows_owner_zone)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+               prescriber_name, starts_on, ends_on, schedule_mode, time_zone, follows_owner_zone,
+               inventory_item_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
             [
               id,
               ownerId,
@@ -448,6 +474,7 @@ export function createPrescriptionRepository(
               input.endsOn,
               input.scheduleMode,
               owner!.time_zone,
+              dto.inventoryItemId ?? null,
             ],
           );
           for (const time of input.dailyTimes) {
@@ -472,6 +499,7 @@ export function createPrescriptionRepository(
               ...(input.endsOn === null ? [] : ['endsOn']),
               'scheduleMode',
               ...(input.dailyTimes.length === 0 ? [] : ['dailyTimes']),
+              ...(dto.inventoryItemId === undefined ? [] : ['inventoryItemId']),
             ],
           });
           const [created] = await toPrescriptions(
