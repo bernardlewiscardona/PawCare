@@ -7,9 +7,10 @@ import {
   fieldsOf,
   rejection,
   setupInventory,
+  voidRecord,
 } from '../inventory/inventory-test-setup';
 import { INVALID } from '../shape';
-import type { CreatePrescriptionInput } from '../types';
+import type { CreatePrescriptionInput, UpdatePrescriptionInput } from '../types';
 
 // IN-03-RX: a prescription links to the household supply it is given from. The link implies no
 // dose, unit or stock effect, and the supply's own pet links don't matter.
@@ -132,5 +133,152 @@ describe('prescriptions.create: supply link (IN-03-RX)', () => {
       }),
     );
     expect(u.code).toBe('NOT_FOUND');
+  });
+});
+
+describe('prescriptions.update: supply link (IN-03-RX)', () => {
+  const scheduleVersion = (db: Database, id: string) =>
+    db.read(
+      async (c) =>
+        (await c.get<{ v: number }>(
+          'SELECT schedule_version AS v FROM prescriptions WHERE record_id = ?',
+          [id],
+        ))!.v,
+    );
+
+  async function daily() {
+    const t = await setup();
+    const rx = await t.prescriptions.create({
+      ...t.base,
+      scheduleMode: 'FIXED_DAILY',
+      dailyTimes: ['08:00'],
+    });
+    return { ...t, rx };
+  }
+
+  it('links without touching the schedule', async () => {
+    const t = await daily();
+    const updated = await t.prescriptions.update({
+      id: t.rx.id,
+      version: 1,
+      inventoryItemId: t.item.id,
+    });
+    expect(updated).toMatchObject({ inventoryItemId: t.item.id, version: 2 });
+    expect(await scheduleVersion(t.db, t.rx.id)).toBe(1);
+    expect((await logs(t.db)).at(-1)).toEqual({
+      action: 'prescription.updated',
+      entity_id: t.rx.id,
+      entity_version: 2,
+      fields: '["inventoryItemId"]',
+    });
+  });
+
+  it('changes to another item and clears with null', async () => {
+    const t = await daily();
+    const other = await t.inventory.create({ name: 'Spare', category: 'SUPPLY', unit: 'PIECE' });
+    await t.prescriptions.update({ id: t.rx.id, version: 1, inventoryItemId: t.item.id });
+    const moved = await t.prescriptions.update({
+      id: t.rx.id,
+      version: 2,
+      inventoryItemId: other.id,
+    });
+    expect(moved).toMatchObject({ inventoryItemId: other.id, version: 3 });
+    const cleared = await t.prescriptions.update({
+      id: t.rx.id,
+      version: 3,
+      inventoryItemId: null,
+    });
+    expect(cleared).toMatchObject({ inventoryItemId: null, version: 4 });
+    expect(await scheduleVersion(t.db, t.rx.id)).toBe(1);
+  });
+
+  it('resending the same item changes nothing', async () => {
+    const t = await setup();
+    const rx = await t.prescriptions.create({ ...t.base, inventoryItemId: t.item.id });
+    const before = (await logs(t.db)).length;
+    const same = await t.prescriptions.update({
+      id: rx.id,
+      version: 1,
+      inventoryItemId: t.item.id,
+    });
+    expect(same).toMatchObject({ inventoryItemId: t.item.id, version: 1 });
+    expect(await logs(t.db)).toHaveLength(before);
+  });
+
+  it('keeps a link to an item archived since', async () => {
+    const t = await setup();
+    const rx = await t.prescriptions.create({ ...t.base, inventoryItemId: t.item.id });
+    await archiveItem(t.db, t.item.id);
+    const renamed = await t.prescriptions.update({
+      id: rx.id,
+      version: 1,
+      medicationName: 'Apoquel 5.4 mg',
+    });
+    expect(renamed).toMatchObject({ inventoryItemId: t.item.id, version: 2 });
+    const resent = await t.prescriptions.update({
+      id: rx.id,
+      version: 2,
+      inventoryItemId: t.item.id,
+    });
+    expect(resent).toMatchObject({ inventoryItemId: t.item.id, version: 2 });
+  });
+
+  it('an archived, other owner’s or unknown new item is NOT_FOUND', async () => {
+    const t = await setup();
+    const rx = await t.prescriptions.create(t.base);
+    const other = await addOtherOwnerItem(t.db);
+    const archived = await t.inventory.create({ name: 'Old', category: 'SUPPLY', unit: 'PIECE' });
+    await archiveItem(t.db, archived.id);
+    for (const id of [archived.id, other.itemId, crypto.randomUUID(), 'nope']) {
+      const e = await rejection(
+        t.prescriptions.update({ id: rx.id, version: 1, inventoryItemId: id }),
+      );
+      expect(e.code).toBe('NOT_FOUND');
+    }
+    expect(await t.prescriptions.get(rx.id)).toEqual(rx);
+  });
+
+  it('an unusable item is NOT_FOUND before a stale version', async () => {
+    const t = await setup();
+    const rx = await t.prescriptions.create(t.base);
+    const other = await addOtherOwnerItem(t.db);
+    const e = await rejection(
+      t.prescriptions.update({ id: rx.id, version: 9, inventoryItemId: other.itemId }),
+    );
+    expect(e.code).toBe('NOT_FOUND');
+  });
+
+  it('a voided prescription can’t be relinked', async () => {
+    const t = await setup();
+    const rx = await t.prescriptions.create({ ...t.base, inventoryItemId: t.item.id });
+    await voidRecord(t.db, rx.id);
+    const e = await rejection(
+      t.prescriptions.update({ id: rx.id, version: 1, inventoryItemId: null }),
+    );
+    expect(e.code).toBe('CONFLICT');
+  });
+
+  it('stop and void keep the link', async () => {
+    const t = await setup();
+    const stopped = await t.prescriptions.create({ ...t.base, inventoryItemId: t.item.id });
+    await t.prescriptions.stop({ id: stopped.id, version: 1 });
+    expect((await t.prescriptions.get(stopped.id)).inventoryItemId).toBe(t.item.id);
+    const voided = await t.prescriptions.create({ ...t.base, inventoryItemId: t.item.id });
+    await t.prescriptions.void({ id: voided.id, version: 1, reason: 'Entered twice' });
+    expect((await t.prescriptions.get(voided.id)).inventoryItemId).toBe(t.item.id);
+  });
+
+  it('a non-string, non-null item is INVALID', async () => {
+    const t = await setup();
+    const rx = await t.prescriptions.create(t.base);
+    const e = await rejection(
+      t.prescriptions.update({
+        id: rx.id,
+        version: 1,
+        inventoryItemId: 7,
+      } as unknown as UpdatePrescriptionInput),
+    );
+    expect(e.code).toBe('VALIDATION_FAILED');
+    expect(fieldsOf(e).inventoryItemId).toEqual([INVALID]);
   });
 });
