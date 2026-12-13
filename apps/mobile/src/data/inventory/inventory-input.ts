@@ -7,6 +7,7 @@ import type {
   CreateInventoryItemInput,
   DisposeStockInput,
   RestockInput,
+  ReverseStockInput,
   StockActivityQuery,
   UpdateInventoryItemInput,
   UseStockInput,
@@ -142,4 +143,14 @@ export function parseStockActivityQuery(input: unknown): StockActivityQuery {
   checkIds(record, ['itemId'], [], errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as StockActivityQuery;
+}
+
+/** The shape of a reversal (IN-03). */
+export function parseReverseStockInput(input: unknown): ReverseStockInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['itemId', 'transactionId'], errors);
+  checkIds(record, ['itemId', 'transactionId'], [], errors);
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as ReverseStockInput;
 }

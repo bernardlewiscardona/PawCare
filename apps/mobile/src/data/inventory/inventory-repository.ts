@@ -31,6 +31,7 @@ import type {
   InventoryPetLink,
   InventoryUnit,
   RestockInput,
+  ReverseStockInput,
   StockActivityPage,
   StockActivityQuery,
   UpdateInventoryItemInput,
@@ -41,11 +42,18 @@ import {
   parseCreateInventoryItemInput,
   parseDisposeStockInput,
   parseRestockInput,
+  parseReverseStockInput,
   parseStockActivityQuery,
   parseUpdateInventoryItemInput,
   parseUseStockInput,
 } from './inventory-input';
-import { readActivity, recordAdjust, recordDispose, recordUse } from './stock-movements';
+import {
+  readActivity,
+  recordAdjust,
+  recordDispose,
+  recordReverse,
+  recordUse,
+} from './stock-movements';
 
 export const INVENTORY_CONFLICT_MESSAGE =
   'This item was changed elsewhere. Review the latest version and try again.';
@@ -128,6 +136,15 @@ export interface InventoryRepository {
    * or another owner's item → `NOT_FOUND`.
    */
   activity(query: StockActivityQuery): Promise<StockActivityPage>;
+  /**
+   * Undoes one `RESTOCK`, `USE`, `DISPOSE` or `ADJUST` (IN-03): a `REVERSE` linked to it, with the
+   * same batches and the opposite sign; stock put back on an expired batch stays expired. Errors in
+   * order: shape; an unknown, another owner's or archived item, or a transaction not of this item
+   * (`NOT_FOUND`); the opening entry or a reversal (`VALIDATION_FAILED` on `transactionId`); then
+   * already reversed, or a batch would go below zero (`CONFLICT` with `details.current`: record an
+   * adjustment instead).
+   */
+  reverse(input: ReverseStockInput): Promise<InventoryItemDetail>;
 }
 
 interface ItemRow {
@@ -573,6 +590,11 @@ export function createInventoryRepository(
     async activity(query) {
       const dto = parseStockActivityQuery(query);
       return db.read((c) => readActivity(c, ownerId, dto));
+    },
+
+    async reverse(input) {
+      const dto = parseReverseStockInput(input);
+      return db.write(WRITE_TABLES, (c) => recordReverse(c, deps, ownerId, dto));
     },
   };
 }

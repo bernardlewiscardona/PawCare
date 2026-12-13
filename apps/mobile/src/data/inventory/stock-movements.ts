@@ -18,6 +18,7 @@ import type {
   AdjustStockInput,
   DisposeStockInput,
   InventoryItemDetail,
+  ReverseStockInput,
   StockActivityEntry,
   StockActivityPage,
   StockActivityQuery,
@@ -41,6 +42,13 @@ export const PET_NOT_LINKED_MESSAGE = "This pet isn't linked to this supply.";
 export const PRESCRIPTION_NOT_LINKED_MESSAGE = "This prescription isn't linked to this supply.";
 /** On `prescriptionId` when it belongs to a pet other than `petId`. */
 export const PRESCRIPTION_OTHER_PET_MESSAGE = 'This prescription is for another pet.';
+/** `CONFLICT` when the entry already has its reversal. */
+export const ALREADY_REVERSED_MESSAGE = 'This entry was already reversed.';
+/** `CONFLICT` when undoing the entry would take a batch below zero (e.g. a restock since used). */
+export const REVERSAL_BLOCKED_MESSAGE =
+  'Reversing this entry would take a batch below zero. Record an adjustment instead.';
+/** On `transactionId` for the opening entry or a reversal. */
+export const NOT_REVERSIBLE_MESSAGE = "This entry can't be reversed. Record an adjustment instead.";
 
 export type MovementType = 'USE' | 'DISPOSE' | 'ADJUST' | 'REVERSE';
 
@@ -409,4 +417,59 @@ export async function readActivity(
     })),
     nextCursor: rows.length > limit ? page[page.length - 1]!.id : null,
   };
+}
+
+/** Undoes one entry (IN-03); see `InventoryRepository.reverse`. */
+export async function recordReverse(
+  c: SqlConnection,
+  deps: DataDeps,
+  ownerId: string,
+  dto: ReverseStockInput,
+): Promise<InventoryItemDetail> {
+  const today = await ownerToday(c, ownerId, deps);
+  const item = await loadWritableItem(c, ownerId, dto.itemId, today);
+  if (!UUID.test(dto.transactionId)) throw notFound();
+  const target = await c.get<{ id: string; type: StockTransactionType; reversed: number }>(
+    `SELECT t.id, t.type, EXISTS (SELECT 1 FROM stock_transactions r
+       WHERE r.owner_id = t.owner_id AND r.reverses_transaction_id = t.id) AS reversed
+     FROM stock_transactions t WHERE t.owner_id = ? AND t.item_id = ? AND t.id = ?`,
+    [ownerId, item.id, dto.transactionId],
+  );
+  if (!target) throw notFound();
+  if (target.type === 'OPENING' || target.type === 'REVERSE') {
+    throw validationFailed({ transactionId: [NOT_REVERSIBLE_MESSAGE] });
+  }
+  if (target.reversed === 1) throw conflict(ALREADY_REVERSED_MESSAGE, item);
+
+  const entries = await c.all<{
+    batch_id: string;
+    signed_quantity_milli: number;
+    remaining: number;
+  }>(
+    `SELECT e.batch_id, e.signed_quantity_milli, b.remaining_milli AS remaining
+     FROM stock_entries e JOIN stock_batches b ON b.owner_id = e.owner_id AND b.id = e.batch_id
+     WHERE e.owner_id = ? AND e.transaction_id = ?`,
+    [ownerId, target.id],
+  );
+  // Each original entry is on its own batch (UNIQUE (transaction_id, batch_id)).
+  if (entries.some((e) => e.remaining - e.signed_quantity_milli < 0)) {
+    throw conflict(REVERSAL_BLOCKED_MESSAGE, item);
+  }
+
+  const transactionId = await insertTransaction(c, deps, {
+    ownerId,
+    itemId: item.id,
+    type: 'REVERSE',
+    reversesTransactionId: target.id,
+    entries: entries.map((e) => ({ batchId: e.batch_id, milli: -e.signed_quantity_milli })),
+  });
+  await recordChange(c, deps, {
+    ownerId,
+    entityType: 'stock_transaction',
+    entityId: transactionId,
+    entityVersion: 1,
+    action: 'stock_transaction.reverse',
+    fields: ['transactionId'],
+  });
+  return (await readItemDetail(c, ownerId, item.id, today))!;
 }
