@@ -152,8 +152,10 @@ describe('toSignedMilli', () => {
     for (const v of ['0', '-0', '+0.000', 0]) {
       expect(toSignedMilli(v, 'GRAM')).toEqual({ error: 'Enter a change other than 0.' });
     }
-    expect(toSignedMilli('--1', 'GRAM')).toEqual(NUMBER_ERROR);
-    expect(toSignedMilli('+ 1', 'GRAM')).toEqual(NUMBER_ERROR);
+    const changeError = { error: 'Enter a change as a number, like -2 or +1.5.' };
+    for (const v of ['--1', '+ 1', 'abc', '-', ''])
+      expect(toSignedMilli(v, 'GRAM')).toEqual(changeError);
+    expect(toSignedMilli(Number.NaN, 'GRAM')).toEqual(changeError);
     expect(toSignedMilli('-0.5', 'TABLET')).toEqual(WHOLE_ERROR);
   });
 });
@@ -181,5 +183,10 @@ describe('allocateUse', () => {
   it('returns null when there is not enough', () => {
     expect(allocateUse([b('a', 2000)], 2001)).toBeNull();
     expect(allocateUse([], 1)).toBeNull();
+  });
+
+  it('returns null for an amount of 0 or less', () => {
+    expect(allocateUse([b('a', 2000)], 0)).toBeNull();
+    expect(allocateUse([b('a', 2000)], -1000)).toBeNull();
   });
 });
