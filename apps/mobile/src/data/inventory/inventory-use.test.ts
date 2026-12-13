@@ -111,6 +111,22 @@ describe('inventory: use', () => {
     ]);
   });
 
+  it('takes from the earliest expiry first, whatever order the batches were added in', async () => {
+    const data = await setupInventory();
+    const item = await data.inventory.create({ name: 'Wet food', category: 'FOOD', unit: 'GRAM' });
+    const add = (expiresOn: string, batchLabel: string, createdAt: string) =>
+      addBatch(data.db, data.ownerId, item.id, {
+        quantityMilli: 5000,
+        expiresOn,
+        batchLabel,
+        createdAt,
+      });
+    await add('2027-06-30', 'June', '2026-12-01T00:00:00.000Z');
+    await add('2027-01-31', 'January', '2026-12-05T00:00:00.000Z');
+    const result = await data.inventory.use({ itemId: item.id, quantity: 2 });
+    expect(balances(result)).toEqual({ January: 3, June: 5 });
+  });
+
   it('takes only from the chosen batch', async () => {
     const { inventory, item, B } = await setupStock();
     const result = await inventory.use({ itemId: item.id, quantity: 2, batchId: B });
