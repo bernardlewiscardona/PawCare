@@ -73,3 +73,29 @@ export function toMilli(value: string | number, unit: InventoryUnit): number | R
 export function fromMilli(milli: number): number {
   return milli / 1000;
 }
+
+/** A batch's expiry status (IN-02), derived on read and never stored. */
+export const BATCH_EXPIRY_STATUSES = ['USABLE', 'EXPIRED', 'UNKNOWN_EXPIRY'] as const;
+export type BatchExpiryStatus = (typeof BATCH_EXPIRY_STATUSES)[number];
+
+/**
+ * A batch expires at the start of the day after `expiresOn`, so it is still usable on that date.
+ * `today` is the owner's local date (YYYY-MM-DD). No date means Unknown: counted as usable,
+ * without implying the supply is safe.
+ */
+export function batchExpiryStatus(expiresOn: string | null, today: string): BatchExpiryStatus {
+  if (expiresOn === null) return 'UNKNOWN_EXPIRY';
+  return expiresOn < today ? 'EXPIRED' : 'USABLE';
+}
+
+const ZERO_ERROR: RuleError = { error: 'Enter a quantity greater than 0.' };
+
+/** Like `toMilli`, for amounts that must be more than 0 (a restock). */
+export function toPositiveMilli(value: string | number, unit: InventoryUnit): number | RuleError {
+  const milli = toMilli(value, unit);
+  return milli === 0 ? ZERO_ERROR : milli;
+}
+
+export function normalizeStockBatchLabel(value: string): string | RuleError {
+  return normalizeOptionalText(value, 100, 'Enter a label of 1–100 characters.');
+}

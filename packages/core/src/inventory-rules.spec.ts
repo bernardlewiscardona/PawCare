@@ -1,11 +1,15 @@
 import {
+  BATCH_EXPIRY_STATUSES,
   DISCRETE_UNITS,
   INVENTORY_CATEGORIES,
   INVENTORY_UNITS,
   MAX_QUANTITY_MILLI,
   fromMilli,
+  batchExpiryStatus,
+  normalizeStockBatchLabel,
   normalizeItemName,
   toMilli,
+  toPositiveMilli,
 } from './inventory-rules.js';
 
 const NAME_ERROR = { error: 'Enter a name of 1–150 characters.' };
@@ -87,5 +91,49 @@ describe('fromMilli', () => {
     expect(fromMilli(1250)).toBe(1.25);
     expect(fromMilli(1)).toBe(0.001);
     expect(fromMilli(MAX_QUANTITY_MILLI)).toBe(999999999.999);
+  });
+});
+
+describe('batchExpiryStatus', () => {
+  it('lists the three statuses', () => {
+    expect(BATCH_EXPIRY_STATUSES).toEqual(['USABLE', 'EXPIRED', 'UNKNOWN_EXPIRY']);
+  });
+
+  it('is usable through its expiry date and expired the day after', () => {
+    expect(batchExpiryStatus('2026-12-11', '2026-12-11')).toBe('USABLE');
+    expect(batchExpiryStatus('2026-12-12', '2026-12-11')).toBe('USABLE');
+    expect(batchExpiryStatus('2026-12-10', '2026-12-11')).toBe('EXPIRED');
+    expect(batchExpiryStatus('2025-12-31', '2026-01-01')).toBe('EXPIRED');
+  });
+
+  it('treats no date as unknown', () => {
+    expect(batchExpiryStatus(null, '2026-12-11')).toBe('UNKNOWN_EXPIRY');
+  });
+});
+
+describe('toPositiveMilli', () => {
+  const ZERO_ERROR = { error: 'Enter a quantity greater than 0.' };
+
+  it('refuses 0 and keeps the IN-01 rules', () => {
+    expect(toPositiveMilli('0', 'GRAM')).toEqual(ZERO_ERROR);
+    expect(toPositiveMilli('0.000', 'GRAM')).toEqual(ZERO_ERROR);
+    expect(toPositiveMilli(0.0, 'TABLET')).toEqual(ZERO_ERROR);
+    expect(toPositiveMilli('2.5', 'TABLET')).toEqual(WHOLE_ERROR);
+    expect(toPositiveMilli('-1', 'GRAM')).toEqual({ error: 'Enter a quantity of 0 or more.' });
+    expect(toPositiveMilli('0.001', 'GRAM')).toBe(1);
+    expect(toPositiveMilli(3, 'TABLET')).toBe(3000);
+  });
+});
+
+describe('normalizeStockBatchLabel', () => {
+  it('trims and limits to 100 characters', () => {
+    expect(normalizeStockBatchLabel('  Lot A7 ')).toBe('Lot A7');
+    expect(normalizeStockBatchLabel('x'.repeat(100))).toBe('x'.repeat(100));
+    expect(normalizeStockBatchLabel('x'.repeat(101))).toEqual({
+      error: 'Enter a label of 1–100 characters.',
+    });
+    expect(normalizeStockBatchLabel('   ')).toEqual({
+      error: 'Enter a label of 1–100 characters.',
+    });
   });
 });
