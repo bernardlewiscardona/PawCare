@@ -653,10 +653,11 @@ export interface CustomReminderPage {
 export interface InboxItem {
   /** The occurrence's ID. */
   id: string;
-  kind: 'VACCINE' | 'PRESCRIPTION' | 'CUSTOM' | 'APPOINTMENT';
-  petId: string;
-  petName: string;
-  /** Vaccine name, medication name or custom reminder title. */
+  kind: 'VACCINE' | 'PRESCRIPTION' | 'CUSTOM' | 'APPOINTMENT' | 'INVENTORY';
+  /** Null for `INVENTORY`: a supply reminder is a household item (RM-02-IN). */
+  petId: string | null;
+  petName: string | null;
+  /** Vaccine name, medication name, custom reminder title, visit title or supply name. */
   title: string;
   /** ISO UTC: when it was due to alert. */
   triggerAt: string;
@@ -674,6 +675,16 @@ export interface InboxItem {
   snoozedUntil: string | null;
   /** Set on a follow-up: the item it follows. */
   snoozedFromId: string | null;
+  /**
+   * `INVENTORY` only (null otherwise): which stock alert it is, for the row's wording ("running
+   * low", "a batch expires …", "a batch has expired") and for opening the supply. `expiresOn` is
+   * the batch's date for batch alerts.
+   */
+  stockAlert: {
+    type: 'LOW_STOCK' | 'EXPIRING' | 'EXPIRED';
+    itemId: string;
+    expiresOn: string | null;
+  } | null;
 }
 
 export interface InboxPage {

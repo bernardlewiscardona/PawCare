@@ -13,9 +13,11 @@ import type { InboxItem, InboxOpenResult, InboxPage, SnoozeResult, SourceCheck }
 
 export interface InboxRepository {
   /**
-   * Delivered reminders (`AVAILABLE`, not dismissed, pet not archived), newest to reach the inbox
-   * first (`availableAt`, then ID). Done items stay listed. `petId`: unknown, malformed or another
-   * owner's → `NOT_FOUND`; an archived pet's items stay hidden. Sources are not re-checked.
+   * Delivered reminders (`AVAILABLE`, not dismissed, pet not archived; a supply reminder while
+   * the supply isn't archived), newest to reach the inbox first (`availableAt`, then ID). Done
+   * items stay listed. `petId`: unknown, malformed or another owner's → `NOT_FOUND`; an archived
+   * pet's items stay hidden; supply reminders (no pet, RM-02-IN) are left out. Sources are not
+   * re-checked.
    */
   list(query?: { petId?: string; limit?: number; cursor?: string }): Promise<InboxPage>;
   /** The listed items with no `readAt`, by the same filter as `list`. */
@@ -40,7 +42,7 @@ export interface InboxRepository {
   /**
    * Marks a delivered custom reminder done, with every delivered row of its snooze chain, and
    * cancels a pending follow-up. Vaccine and dose items → `CONFLICT` (record care from its own
-   * screen). Already done → the item unchanged. Unknown, malformed, another owner's, not delivered
+   * screen); supply items → `CONFLICT` with `INVENTORY_DONE_MESSAGE`. Already done → the item unchanged. Unknown, malformed, another owner's, not delivered
    * or an archived pet's → `NOT_FOUND`. Does not re-check the custom reminder; never changes care.
    */
   markDone(id: string): Promise<InboxItem>;
@@ -51,6 +53,9 @@ export interface InboxRepository {
    */
   dismiss(id: string): Promise<void>;
 }
+
+/** RM-02-IN: a supply reminder is never marked done; stock changes only through the supply. */
+export const INVENTORY_DONE_MESSAGE = 'Record a use or restock from the supply.';
 
 /** RM-04-AP: a snooze would fire at or after the visit's start (or the visit has started). */
 export const APPOINTMENT_SNOOZE_MESSAGE =
@@ -74,9 +79,12 @@ const PASS_TABLES: readonly TableName[] = [
 interface ItemRow {
   id: string;
   kind: InboxItem['kind'];
-  pet_id: string;
-  pet_name: string;
+  pet_id: string | null;
+  pet_name: string | null;
   title: string;
+  alert_type: 'LOW_STOCK' | 'EXPIRING' | 'EXPIRED' | null;
+  alert_item_id: string | null;
+  alert_expires_on: string | null;
   trigger_at_utc: string;
   available_at: string;
   read_at: string | null;
@@ -86,12 +94,10 @@ interface ItemRow {
 }
 
 /**
- * Delivered items of the three kinds with a source, pet not archived. The title comes from the
- * source the schedule points at.
+ * The joins every inbox read shares: each source a schedule can point at, and the pet of a pet's
+ * reminder. A stock alert's reminder (RM-02-IN) has no pet: `p` is NULL for it.
  */
-const FROM_DELIVERED = `
-  FROM reminder_occurrences o
-  JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
+const SOURCE_JOINS = `
   LEFT JOIN custom_reminders cr ON cr.owner_id = s.owner_id AND cr.id = s.custom_reminder_id
   LEFT JOIN care_records r ON r.owner_id = s.owner_id AND r.id = s.care_record_id
   LEFT JOIN vaccinations v
@@ -102,11 +108,29 @@ const FROM_DELIVERED = `
   LEFT JOIN appointments ap
     ON s.care_record_kind = 'APPOINTMENT' AND ap.owner_id = s.owner_id
    AND ap.record_id = s.care_record_id
-  JOIN pets p ON p.owner_id = o.owner_id
-   AND p.id = CASE WHEN s.custom_reminder_id IS NOT NULL THEN cr.pet_id ELSE r.pet_id END
-  WHERE o.owner_id = ? AND o.state = 'AVAILABLE' AND p.archived_at IS NULL
-    AND (s.custom_reminder_id IS NOT NULL
-      OR s.care_record_kind IN ('VACCINE', 'PRESCRIPTION', 'APPOINTMENT'))`;
+  LEFT JOIN inventory_alerts ia ON ia.owner_id = s.owner_id AND ia.id = s.inventory_alert_id
+  LEFT JOIN inventory_items ii ON ii.owner_id = ia.owner_id AND ii.id = ia.item_id
+  LEFT JOIN stock_batches sb ON sb.owner_id = ia.owner_id AND sb.id = ia.batch_id
+  LEFT JOIN pets p ON p.owner_id = o.owner_id
+   AND p.id = CASE WHEN s.custom_reminder_id IS NOT NULL THEN cr.pet_id ELSE r.pet_id END`;
+
+/**
+ * What the inbox shows: a supply's reminder while the supply isn't archived (a household item:
+ * the pet doesn't matter), or a pet's reminder of a known kind while the pet isn't archived.
+ */
+const SHOWN = `
+  CASE WHEN s.inventory_alert_id IS NOT NULL
+       THEN ii.id IS NOT NULL AND ii.archived_at IS NULL
+       ELSE p.id IS NOT NULL AND p.archived_at IS NULL
+        AND (s.custom_reminder_id IS NOT NULL
+          OR s.care_record_kind IN ('VACCINE', 'PRESCRIPTION', 'APPOINTMENT')) END`;
+
+/** Delivered items the inbox shows. The title comes from the source the schedule points at. */
+const FROM_DELIVERED = `
+  FROM reminder_occurrences o
+  JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
+  ${SOURCE_JOINS}
+  WHERE o.owner_id = ? AND o.state = 'AVAILABLE' AND ${SHOWN}`;
 
 /** What the list and the unread count show: delivered and not dismissed. */
 const FROM_VISIBLE = `${FROM_DELIVERED} AND o.dismissed_at IS NULL`;
@@ -114,9 +138,13 @@ const FROM_VISIBLE = `${FROM_DELIVERED} AND o.dismissed_at IS NULL`;
 /** `snoozed_until` is the item's pending follow-up (at most one, by the unique `snoozed_from_id`). */
 const ITEM_COLUMNS = `
   SELECT o.id,
-         CASE WHEN s.custom_reminder_id IS NOT NULL THEN 'CUSTOM' ELSE s.care_record_kind END AS kind,
+         CASE WHEN s.custom_reminder_id IS NOT NULL THEN 'CUSTOM'
+              WHEN s.inventory_alert_id IS NOT NULL THEN 'INVENTORY'
+              ELSE s.care_record_kind END AS kind,
          p.id AS pet_id, p.name AS pet_name,
+         ia.type AS alert_type, ia.item_id AS alert_item_id, sb.expires_on AS alert_expires_on,
          CASE WHEN s.custom_reminder_id IS NOT NULL THEN cr.title
+              WHEN s.inventory_alert_id IS NOT NULL THEN ii.name
               WHEN s.care_record_kind = 'VACCINE' THEN v.vaccine_name
               WHEN s.care_record_kind = 'APPOINTMENT' THEN ap.title
               ELSE rx.medication_name END AS title,
@@ -139,6 +167,10 @@ function toItem(row: ItemRow): InboxItem {
     doneAt: row.kind === 'CUSTOM' ? row.custom_done_at : null,
     snoozedUntil: row.snoozed_until,
     snoozedFromId: row.snoozed_from_id,
+    stockAlert:
+      row.alert_type !== null && row.alert_item_id !== null
+        ? { type: row.alert_type, itemId: row.alert_item_id, expiresOn: row.alert_expires_on }
+        : null,
   };
 }
 
@@ -194,19 +226,17 @@ interface Probe {
   state: string;
   trigger_at_utc: string;
   read_at: string | null;
-  pet_archived: number | null;
+  /** 1 when the inbox doesn't show it (archived pet or supply), by the same rule as `list`. */
+  hidden: number;
 }
 
 /** What `open` has to do for this row, read before choosing which tables its write declares. */
 async function probe(c: SqlConnection, ownerId: string, id: string): Promise<Probe | undefined> {
   return c.get<Probe>(
-    `SELECT o.state, o.trigger_at_utc, o.read_at, p.archived_at IS NOT NULL AS pet_archived
+    `SELECT o.state, o.trigger_at_utc, o.read_at, NOT (${SHOWN}) AS hidden
        FROM reminder_occurrences o
        JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
-       LEFT JOIN custom_reminders cr ON cr.owner_id = s.owner_id AND cr.id = s.custom_reminder_id
-       LEFT JOIN care_records r ON r.owner_id = s.owner_id AND r.id = s.care_record_id
-       LEFT JOIN pets p ON p.owner_id = o.owner_id
-        AND p.id = CASE WHEN s.custom_reminder_id IS NOT NULL THEN cr.pet_id ELSE r.pet_id END
+       ${SOURCE_JOINS}
       WHERE o.owner_id = ? AND o.id = ?`,
     [ownerId, id],
   );
@@ -287,7 +317,7 @@ export function createInboxRepository(
       // A notification tapped before the pass ran: deliver (or suppress) it first.
       const runPass = found.state === 'PENDING' && found.trigger_at_utc <= now;
       const markRead =
-        found.state === 'AVAILABLE' && found.read_at === null && found.pet_archived === 0;
+        found.state === 'AVAILABLE' && found.read_at === null && found.hidden === 0;
       // Nothing to write: answer from a read, so watchers aren't woken for nothing.
       if (!runPass && !markRead) return db.read((c) => answer(c, id));
 
@@ -334,7 +364,8 @@ export function createInboxRepository(
         const row = (await c.get<SnoozeRow>(
           `SELECT o.schedule_id, o.occurrence_key, o.dose_occurrence_id, o.custom_done_at,
                   s.schedule_version, s.enabled, s.suppressed_by_archive,
-                  COALESCE(s.custom_reminder_id, s.care_record_id) AS source_id
+                  COALESCE(s.custom_reminder_id, s.care_record_id, s.inventory_alert_id)
+                    AS source_id
              FROM reminder_occurrences o
              JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
             WHERE o.owner_id = ? AND o.id = ?`,
@@ -422,6 +453,7 @@ export function createInboxRepository(
       return db.write(INBOX_TABLES, async (c) => {
         const item = await readOpenable(c, ownerId, id);
         if (!item) throw notFound();
+        if (item.kind === 'INVENTORY') throw conflict(INVENTORY_DONE_MESSAGE, item);
         if (item.kind !== 'CUSTOM') {
           throw conflict(
             'Only your own reminders can be marked Done. Record this care from its own screen.',

@@ -45,6 +45,7 @@ describe('inbox: list', () => {
       doneAt: null,
       snoozedUntil: null,
       snoozedFromId: null,
+      stockAlert: null,
     };
     expect(page).toEqual({
       data: [

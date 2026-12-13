@@ -120,7 +120,7 @@ export {
 export type { AttachmentRepository } from './attachments/attachment-repository';
 export type { AppointmentRepository } from './appointments/appointment-repository';
 export type { InboxRepository } from './inbox/inbox-repository';
-export { APPOINTMENT_SNOOZE_MESSAGE } from './inbox/inbox-repository';
+export { APPOINTMENT_SNOOZE_MESSAGE, INVENTORY_DONE_MESSAGE } from './inbox/inbox-repository';
 export type { CareDueGroup } from '@pawcare/core';
 export { isDelayed } from './reminders/reconcile';
 export type { OpenResult, PawCareData } from './open';
