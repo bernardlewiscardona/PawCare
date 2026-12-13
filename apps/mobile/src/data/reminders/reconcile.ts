@@ -110,8 +110,8 @@ export async function reconcile(
   const pass: Pass = { c, deps, ownerId, now: now.toISOString(), result, expiries: new Map() };
 
   // (IN-04) Open and resolve stock alerts: expiry and usable stock follow the owner's date,
-  // not only inventory writes.
-  await refreshInventoryAlerts(c, deps, ownerId);
+  // not only inventory writes. The pass's one clock reading, so alerts and doses share a "today".
+  await refreshInventoryAlerts(c, { ...deps, now: () => now }, ownerId);
 
   // 0. (RM-02-RX) Keep prescriptions' future doses in step before any source reads them.
   await generateDoses(c, deps, ownerId, now);
