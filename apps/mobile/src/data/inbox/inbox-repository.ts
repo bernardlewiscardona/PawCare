@@ -67,6 +67,7 @@ const PASS_TABLES: readonly TableName[] = [
   'reminder_occurrences',
   'notification_handoffs',
   'dose_occurrences',
+  'inventory_alerts',
   'change_log',
 ];
 

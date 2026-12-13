@@ -1,4 +1,5 @@
 import type { DataDeps } from '../deps';
+import { refreshInventoryAlerts } from '../inventory/alerts';
 import { generateDoses } from './dose-generator';
 import { rootKey } from './keys';
 import { readReminderPreferences } from '../reminder-preferences/preferences-repository';
@@ -107,6 +108,10 @@ export async function reconcile(
   if (ctx === null) return result;
 
   const pass: Pass = { c, deps, ownerId, now: now.toISOString(), result, expiries: new Map() };
+
+  // (IN-04) Open and resolve stock alerts: expiry and usable stock follow the owner's date,
+  // not only inventory writes.
+  await refreshInventoryAlerts(c, deps, ownerId);
 
   // 0. (RM-02-RX) Keep prescriptions' future doses in step before any source reads them.
   await generateDoses(c, deps, ownerId, now);
