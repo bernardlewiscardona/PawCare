@@ -81,6 +81,22 @@ describe('reminder pass: stock alerts (IN-04)', () => {
     expect(await alertRows(data.db)).toEqual([]);
   });
 
+  it("judges alerts by the pass's own clock reading", async () => {
+    const data = await setupInventory();
+    const item = await data.inventory.create({ name: 'Kibble', category: 'FOOD', unit: 'GRAM' });
+    await addBatch(data.db, data.ownerId, item.id, { quantityMilli: 1, expiresOn: '2026-12-11' });
+    // The pass starts at 23:59:59.999 on 11 Dec in Manila; any later reading is past midnight.
+    let reads = 0;
+    const clock = () =>
+      new Date(reads++ === 0 ? '2026-12-11T15:59:59.999Z' : '2026-12-11T16:00:00.000Z');
+    await createRemindersRepository(
+      data.db,
+      { ...data.deps, now: clock },
+      data.ownerId,
+    ).reconcile();
+    expect(await alertRows(data.db)).toMatchObject([{ type: 'EXPIRING', resolved_at: null }]);
+  });
+
   it('tells watchers of inventory_alerts', async () => {
     const data = await setupInventory();
     const seen: ReadonlySet<TableName>[] = [];
