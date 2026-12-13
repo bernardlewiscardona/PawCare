@@ -86,6 +86,7 @@ export type {
   UseStockInput,
   DisposeStockInput,
   AdjustStockInput,
+  ReverseStockInput,
   StockTransactionType,
   StockActivityEntry,
   StockActivityQuery,
@@ -100,11 +101,14 @@ export type {
 export type { InventoryRepository } from './inventory/inventory-repository';
 export { EXPIRED_RESTOCK_MESSAGE } from './inventory/inventory-repository';
 export {
+  ALREADY_REVERSED_MESSAGE,
   EXPIRED_BATCH_MESSAGE,
   NOT_ENOUGH_STOCK_MESSAGE,
   PET_NOT_LINKED_MESSAGE,
   PRESCRIPTION_NOT_LINKED_MESSAGE,
+  NOT_REVERSIBLE_MESSAGE,
   PRESCRIPTION_OTHER_PET_MESSAGE,
+  REVERSAL_BLOCKED_MESSAGE,
 } from './inventory/stock-movements';
 export type { AttachmentRepository } from './attachments/attachment-repository';
 export type { AppointmentRepository } from './appointments/appointment-repository';

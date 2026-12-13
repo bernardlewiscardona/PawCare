@@ -987,6 +987,13 @@ export interface DisposeStockInput {
   reason: string;
 }
 
+/** Undoes one entry (IN-03): a linked `REVERSE` with the same batches and the opposite sign. */
+export interface ReverseStockInput {
+  itemId: string;
+  /** A `RESTOCK`, `USE`, `DISPOSE` or `ADJUST` of this item, from `activity`. */
+  transactionId: string;
+}
+
 export type StockTransactionType = 'OPENING' | 'RESTOCK' | 'USE' | 'DISPOSE' | 'ADJUST' | 'REVERSE';
 
 /** One entry of an item's stock activity (IN-03). Quantities are signed, in the item's unit. */

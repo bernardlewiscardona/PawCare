@@ -89,6 +89,26 @@ describe('doses.log', () => {
     },
   );
 
+  it('logging a dose Taken never touches stock (IN-03)', async () => {
+    const { rx, doses, idOf, db, inventory } = await setup();
+    const p = await rx();
+    const item = await inventory.create({
+      name: 'Apoquel',
+      category: 'MEDICATION',
+      unit: 'TABLET',
+      initialQuantity: 30,
+    });
+    await db.write(['prescriptions'], (c) =>
+      c.run('UPDATE prescriptions SET inventory_item_id = ? WHERE record_id = ?', [item.id, p.id]),
+    );
+    const stock = () =>
+      db.read((c) => c.get<{ n: number }>('SELECT count(*) AS n FROM stock_transactions'));
+    const before = await stock();
+    await doses.log({ doseId: await idOf(EARLIER_TODAY), status: 'TAKEN' });
+    expect(await stock()).toEqual(before);
+    expect((await inventory.get(item.id)).physicalQuantity).toBe(30);
+  });
+
   it('stores a trimmed note and lists "note" in the change log', async () => {
     const { rx, doses, idOf, changes, db, ownerId } = await setup();
     await rx();
