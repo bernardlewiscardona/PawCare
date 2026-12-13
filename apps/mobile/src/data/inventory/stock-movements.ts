@@ -1,5 +1,6 @@
 import {
   allocateUse,
+  fromMilli,
   isRuleError,
   normalizeStockReason,
   toPositiveMilli,
@@ -11,12 +12,16 @@ import { ownerToday } from '../care-records/care-record';
 import { recordChange } from '../change-log';
 import type { DataDeps } from '../deps';
 import { conflict, notFound, validationFailed } from '../errors';
-import { UUID } from '../paging';
+import { UUID, badCursor, parsePageQuery } from '../paging';
 import type { SqlConnection } from '../sql';
 import type {
   AdjustStockInput,
   DisposeStockInput,
   InventoryItemDetail,
+  StockActivityEntry,
+  StockActivityPage,
+  StockActivityQuery,
+  StockTransactionType,
   UseStockInput,
 } from '../types';
 import { isArchived, readItemDetail } from './inventory-repository';
@@ -303,4 +308,105 @@ export function recordAdjust(
     field: 'change',
     toMilli: (item) => toSignedMilli(dto.change, item.unit),
   });
+}
+
+/**
+ * An item's transactions, newest first (`recorded_at`, then ID, descending), each with its batches
+ * (IN-03). Archived items are readable: their history stays.
+ */
+export async function readActivity(
+  c: SqlConnection,
+  ownerId: string,
+  query: StockActivityQuery,
+): Promise<StockActivityPage> {
+  const { limit, cursor } = parsePageQuery(query);
+  if (!UUID.test(query.itemId)) throw notFound();
+  const item = await c.get<{ id: string }>(
+    'SELECT id FROM inventory_items WHERE owner_id = ? AND id = ?',
+    [ownerId, query.itemId],
+  );
+  if (!item) throw notFound();
+  let after: { recorded_at: string; id: string } | undefined;
+  if (cursor !== undefined) {
+    after = await c.get<{ recorded_at: string; id: string }>(
+      `SELECT recorded_at, id FROM stock_transactions
+       WHERE owner_id = ? AND item_id = ? AND id = ?`,
+      [ownerId, item.id, cursor],
+    );
+    if (!after) throw badCursor();
+  }
+  const rows = await c.all<{
+    id: string;
+    type: StockTransactionType;
+    recorded_at: string;
+    reason: string | null;
+    pet_id: string | null;
+    prescription_id: string | null;
+    reverses_transaction_id: string | null;
+    reversed_by: string | null;
+  }>(
+    `SELECT t.id, t.type, t.recorded_at, t.reason, t.pet_id, t.prescription_id,
+            t.reverses_transaction_id,
+            (SELECT r.id FROM stock_transactions r
+             WHERE r.owner_id = t.owner_id AND r.reverses_transaction_id = t.id) AS reversed_by
+     FROM stock_transactions t
+     WHERE t.owner_id = ? AND t.item_id = ?
+       AND (? IS NULL OR t.recorded_at < ? OR (t.recorded_at = ? AND t.id < ?))
+     ORDER BY t.recorded_at DESC, t.id DESC
+     LIMIT ?`,
+    [
+      ownerId,
+      item.id,
+      after?.id ?? null,
+      after?.recorded_at ?? null,
+      after?.recorded_at ?? null,
+      after?.id ?? null,
+      limit + 1,
+    ],
+  );
+  const page = rows.slice(0, limit);
+  const batches = new Map<string, StockActivityEntry['batches']>();
+  const totals = new Map<string, number>();
+  if (page.length > 0) {
+    const entries = await c.all<{
+      transaction_id: string;
+      batch_id: string;
+      batch_label: string | null;
+      signed_quantity_milli: number;
+    }>(
+      `SELECT e.transaction_id, e.batch_id, b.batch_label, e.signed_quantity_milli
+       FROM stock_entries e JOIN stock_batches b ON b.owner_id = e.owner_id AND b.id = e.batch_id
+       WHERE e.owner_id = ? AND e.transaction_id IN (${page.map(() => '?').join(', ')})
+       ORDER BY b.expires_on IS NULL, b.expires_on, b.created_at, b.id`,
+      [ownerId, ...page.map((row) => row.id)],
+    );
+    for (const entry of entries) {
+      const list = batches.get(entry.transaction_id) ?? [];
+      list.push({
+        batchId: entry.batch_id,
+        batchLabel: entry.batch_label,
+        quantity: fromMilli(entry.signed_quantity_milli),
+      });
+      batches.set(entry.transaction_id, list);
+      totals.set(
+        entry.transaction_id,
+        (totals.get(entry.transaction_id) ?? 0) + entry.signed_quantity_milli,
+      );
+    }
+  }
+  return {
+    data: page.map((row) => ({
+      id: row.id,
+      type: row.type,
+      quantity: fromMilli(totals.get(row.id) ?? 0),
+      recordedAt: row.recorded_at,
+      reason: row.reason,
+      petId: row.pet_id,
+      prescriptionId: row.prescription_id,
+      reversesTransactionId: row.reverses_transaction_id,
+      reversedByTransactionId: row.reversed_by,
+      batches: batches.get(row.id) ?? [],
+    })),
+    nextCursor: rows.length > limit ? page[page.length - 1]!.id : null,
+  };
 }

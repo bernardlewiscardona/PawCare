@@ -7,6 +7,7 @@ import type {
   CreateInventoryItemInput,
   DisposeStockInput,
   RestockInput,
+  StockActivityQuery,
   UpdateInventoryItemInput,
   UseStockInput,
 } from '../types';
@@ -131,4 +132,14 @@ export function parseDisposeStockInput(input: unknown): DisposeStockInput {
 /** The shape of an adjustment (IN-03); change and reason rules run afterwards. */
 export function parseAdjustStockInput(input: unknown): AdjustStockInput {
   return parseBatchChange(input, 'change') as unknown as AdjustStockInput;
+}
+
+/** The shape of an activity query (IN-03); `limit` and `cursor` are checked by `parsePageQuery`. */
+export function parseStockActivityQuery(input: unknown): StockActivityQuery {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['itemId', 'limit', 'cursor'], errors);
+  checkIds(record, ['itemId'], [], errors);
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as StockActivityQuery;
 }

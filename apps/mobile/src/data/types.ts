@@ -987,6 +987,37 @@ export interface DisposeStockInput {
   reason: string;
 }
 
+export type StockTransactionType = 'OPENING' | 'RESTOCK' | 'USE' | 'DISPOSE' | 'ADJUST' | 'REVERSE';
+
+/** One entry of an item's stock activity (IN-03). Quantities are signed, in the item's unit. */
+export interface StockActivityEntry {
+  id: string;
+  type: StockTransactionType;
+  /** The total across its batches: + adds stock, − takes it away. */
+  quantity: number;
+  recordedAt: string;
+  reason: string | null;
+  petId: string | null;
+  prescriptionId: string | null;
+  /** On a `REVERSE`: the entry it undoes. */
+  reversesTransactionId: string | null;
+  /** The `REVERSE` that undid this entry, if any. */
+  reversedByTransactionId: string | null;
+  /** In batch order (earliest expiry first, unknown last). */
+  batches: { batchId: string; batchLabel: string | null; quantity: number }[];
+}
+
+export interface StockActivityQuery {
+  itemId: string;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface StockActivityPage {
+  data: StockActivityEntry[];
+  nextCursor: string | null;
+}
+
 /** Corrects one batch's count (IN-03). */
 export interface AdjustStockInput {
   itemId: string;
