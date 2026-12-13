@@ -2,11 +2,14 @@ import {
   INVENTORY_CATEGORIES,
   INVENTORY_UNITS,
   batchExpiryStatus,
+  checkDate,
   fromMilli,
   isRuleError,
   localDate,
   normalizeItemName,
+  normalizeStockBatchLabel,
   toMilli,
+  toPositiveMilli,
   type FieldErrors,
 } from '@pawcare/core';
 import { readOwnedPetId } from '../care-records/care-record';
@@ -26,14 +29,23 @@ import type {
   InventoryPage,
   InventoryPetLink,
   InventoryUnit,
+  RestockInput,
   UpdateInventoryItemInput,
 } from '../types';
-import { parseCreateInventoryItemInput, parseUpdateInventoryItemInput } from './inventory-input';
+import {
+  parseCreateInventoryItemInput,
+  parseRestockInput,
+  parseUpdateInventoryItemInput,
+} from './inventory-input';
 
 export const INVENTORY_CONFLICT_MESSAGE =
   'This item was changed elsewhere. Review the latest version and try again.';
 export const UNIT_FIXED_MESSAGE =
   "The unit can't change once an item has stock records. Add a new item instead.";
+
+/** On `expiresOn` when the date has passed and `confirmExpired` wasn't sent: the screen asks. */
+export const EXPIRED_RESTOCK_MESSAGE =
+  'This date has passed. Confirm to record this stock as expired.';
 
 const WRITE_TABLES: readonly TableName[] = [
   'inventory_items',
@@ -70,6 +82,15 @@ export interface InventoryRepository {
    * (archived pets allowed) lists the items linked to that pet.
    */
   list(query?: InventoryListQuery): Promise<InventoryPage>;
+  /**
+   * Adds stock as a new batch (IN-02): the batch, a `RESTOCK` transaction with its entry, and the
+   * change log, in one write; returns the item with its batches. Every restock is its own batch,
+   * even with a label already used. A date that has passed needs `confirmExpired`, and the stock
+   * then counts as expired. The item's details and `version` don't change. Errors in order: shape
+   * (`VALIDATION_FAILED`), an unknown, another owner's or archived item (`NOT_FOUND`), then every
+   * field error together (`VALIDATION_FAILED`).
+   */
+  restock(input: RestockInput): Promise<InventoryItemDetail>;
 }
 
 interface ItemRow {
@@ -445,6 +466,67 @@ export function createInventoryRepository(
           data: await toItems(c, ownerId, page),
           nextCursor: rows.length > limit ? page[page.length - 1]!.id : null,
         };
+      });
+    },
+
+    async restock(input) {
+      const dto = parseRestockInput(input);
+      return db.write(WRITE_TABLES, async (c) => {
+        const today = await ownerToday(c, ownerId, deps);
+        const item = await readItem(c, ownerId, dto.itemId, today);
+        // An archived item (IN-04) is read-only history.
+        if (!item || (await isArchived(c, ownerId, item.id))) throw notFound();
+
+        const errors: FieldErrors = {};
+        const milli = toPositiveMilli(dto.quantity, item.unit);
+        if (isRuleError(milli)) errors.quantity = [milli.error];
+        let label: string | null = null;
+        if (dto.batchLabel != null && dto.batchLabel.trim() !== '') {
+          const checked = normalizeStockBatchLabel(dto.batchLabel);
+          if (isRuleError(checked)) errors.batchLabel = [checked.error];
+          else label = checked;
+        }
+        const expiresOn = dto.expiresOn ?? null;
+        if (expiresOn !== null) {
+          const date = checkDate(expiresOn);
+          if (isRuleError(date)) errors.expiresOn = [date.error];
+          else if (batchExpiryStatus(date, today) === 'EXPIRED' && dto.confirmExpired !== true) {
+            errors.expiresOn = [EXPIRED_RESTOCK_MESSAGE];
+          }
+        }
+        if (Object.keys(errors).length > 0) throw validationFailed(errors);
+
+        const at = deps.now().toISOString();
+        const batchId = deps.newId();
+        await c.run(
+          `INSERT INTO stock_batches (id, owner_id, item_id, batch_label, expires_on, created_at,
+             updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [batchId, ownerId, item.id, label, expiresOn, at, at],
+        );
+        const transactionId = deps.newId();
+        await c.run(
+          `INSERT INTO stock_transactions (id, owner_id, item_id, type, request_key, recorded_at)
+           VALUES (?, ?, ?, 'RESTOCK', ?, ?)`,
+          [transactionId, ownerId, item.id, transactionId, at],
+        );
+        // The entry's trigger adds the quantity to the batch.
+        await c.run(
+          `INSERT INTO stock_entries (id, owner_id, item_id, transaction_id, transaction_type,
+             batch_id, signed_quantity_milli) VALUES (?, ?, ?, ?, 'RESTOCK', ?, ?)`,
+          [deps.newId(), ownerId, item.id, transactionId, batchId, milli as number],
+        );
+        const fields = ['quantity'];
+        if (label !== null) fields.push('batchLabel');
+        if (expiresOn !== null) fields.push('expiresOn');
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'stock_transaction',
+          entityId: transactionId,
+          entityVersion: 1,
+          action: 'stock_transaction.restock',
+          fields,
+        });
+        return (await readItemDetail(c, ownerId, item.id, today))!;
       });
     },
   };

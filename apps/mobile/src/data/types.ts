@@ -948,6 +948,19 @@ export interface UpdateInventoryItemInput {
   petIds?: string[];
 }
 
+/** Adds stock as a new batch (IN-02). */
+export interface RestockInput {
+  itemId: string;
+  /** A number or decimal text as typed; more than 0, at most 3 decimals. */
+  quantity: number | string;
+  /** Optional, up to 100 characters; blank or `null` = no label. */
+  batchLabel?: string | null;
+  /** YYYY-MM-DD; absent or `null` = Unknown expiry. */
+  expiresOn?: string | null;
+  /** Needed when `expiresOn` has already passed; then the stock is recorded as expired. */
+  confirmExpired?: boolean;
+}
+
 export interface InventoryListQuery {
   petId?: string;
   limit?: number;
