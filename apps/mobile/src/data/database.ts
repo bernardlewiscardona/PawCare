@@ -26,6 +26,7 @@ export type TableName =
   | 'stock_batches'
   | 'stock_transactions'
   | 'stock_entries'
+  | 'inventory_alerts'
   | 'change_log';
 
 export interface Database {

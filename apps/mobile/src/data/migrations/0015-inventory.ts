@@ -1,7 +1,8 @@
 import type { Migration } from './index';
 
 // IN-01: household supplies and their stock ledger, mirroring the parked server's inventory_items,
-// inventory_pets, stock_batches, stock_transactions and stock_entries (inventory_alerts is IN-04's).
+// inventory_pets, stock_batches, stock_transactions and stock_entries (inventory_alerts is IN-04's:
+// 0017).
 //
 // Quantities are INTEGER thousandths of the item's unit (`*_milli`), the phone's form of the
 // server's Decimal(12, 3): the upload divides by 1,000. 999,999,999,999 is that column's limit.
@@ -9,7 +10,7 @@ import type { Migration } from './index';
 // Whole quantities for discrete units (PIECE, TABLET, CAPSULE, SACHET) are checked by a trigger,
 // since the unit lives on the item.
 //
-// `low_stock_threshold_milli` and `expiry_lead_days` are unused until IN-04.
+// `low_stock_threshold_milli` and `expiry_lead_days` are IN-04's settings (see 0017).
 //
 // The server checks a batch's remaining quantity against its ledger at commit (a deferred
 // trigger). SQLite has no deferred triggers, so here each new entry adds itself to its batch, and
@@ -22,8 +23,8 @@ import type { Migration } from './index';
 // `prescriptions`; triggers give it the same-owner check instead.
 //
 // change_log is rebuilt (as in 0014) to accept 'inventory_item' and 'stock_transaction'.
-// Account deletion (FN-02) must delete stock_entries, stock_transactions, stock_batches,
-// inventory_pets, then inventory_items (clearing prescriptions.inventory_item_id first), and must
+// Account deletion (FN-02) must delete inventory_alerts (0017), stock_entries, stock_transactions,
+// stock_batches, inventory_pets, then inventory_items (clearing prescriptions.inventory_item_id first), and must
 // drop or bypass the ledger's append-only triggers to do so.
 export const migration0015: Migration = {
   version: 15,
