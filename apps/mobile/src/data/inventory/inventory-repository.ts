@@ -23,6 +23,7 @@ import { CHOOSE_CATEGORY, CHOOSE_ITEM_UNIT } from '../shape';
 import type { SqlConnection } from '../sql';
 import type {
   AdjustStockInput,
+  ArchiveInventoryItemInput,
   CreateInventoryItemInput,
   DisposeStockInput,
   InventoryCategory,
@@ -41,6 +42,7 @@ import type {
 } from '../types';
 import {
   parseAdjustStockInput,
+  parseArchiveInventoryItemInput,
   parseCreateInventoryItemInput,
   parseDisposeStockInput,
   parseRestockInput,
@@ -66,6 +68,10 @@ export const UNIT_FIXED_MESSAGE =
 /** On `expiresOn` when the date has passed and `confirmExpired` wasn't sent: the screen asks. */
 export const EXPIRED_RESTOCK_MESSAGE =
   'This date has passed. Confirm to record this stock as expired.';
+
+/** IN-04: on `id` when archiving a supply that still has stock, expired stock included. */
+export const ARCHIVE_NOT_EMPTY_MESSAGE =
+  'This supply still has stock. Use, dispose of or adjust it to 0 before archiving.';
 
 /** IN-04: on `expiryLeadDays` when it isn't 7 or 30. */
 export const EXPIRY_LEAD_MESSAGE = 'Choose 7 or 30 days.';
@@ -156,6 +162,15 @@ export interface InventoryRepository {
    * adjustment instead).
    */
   reverse(input: ReverseStockInput): Promise<InventoryItemDetail>;
+  /**
+   * Archives a supply that holds no stock (IN-04): sets `archivedAt`, bumps `version`, resolves its
+   * open alerts, and returns the item. Its ledger, pet links and prescription links stay; `get` and
+   * `activity` still read it, `list` leaves it out, and every write on it is `NOT_FOUND`. There is
+   * no un-archive. Errors in order: shape; an unknown, another owner's or archived supply
+   * (`NOT_FOUND`); a stale `version` (`CONFLICT` with `details.current`); physical stock above 0
+   * (`VALIDATION_FAILED` on `id`, `ARCHIVE_NOT_EMPTY_MESSAGE`).
+   */
+  archive(input: ArchiveInventoryItemInput): Promise<InventoryItem>;
 }
 
 interface ItemRow {
@@ -685,6 +700,37 @@ export function createInventoryRepository(
     async activity(query) {
       const dto = parseStockActivityQuery(query);
       return db.read((c) => readActivity(c, ownerId, dto));
+    },
+
+    async archive(input) {
+      const dto = parseArchiveInventoryItemInput(input);
+      return db.write(WRITE_TABLES, async (c) => {
+        const today = await ownerToday(c, ownerId, deps);
+        const current = await readItem(c, ownerId, dto.id, today);
+        if (!current || current.archivedAt !== null) throw notFound();
+        if (dto.version !== current.version) throw conflict(INVENTORY_CONFLICT_MESSAGE, current);
+        if (current.physicalQuantity > 0) {
+          throw validationFailed({ id: [ARCHIVE_NOT_EMPTY_MESSAGE] });
+        }
+
+        const at = deps.now().toISOString();
+        const { changes } = await c.run(
+          `UPDATE inventory_items SET archived_at = ?, version = version + 1, updated_at = ?
+           WHERE owner_id = ? AND id = ? AND version = ?`,
+          [at, at, ownerId, current.id, current.version],
+        );
+        if (changes === 0) throw conflict(INVENTORY_CONFLICT_MESSAGE, current);
+        await recordChange(c, deps, {
+          ownerId,
+          entityType: 'inventory_item',
+          entityId: current.id,
+          entityVersion: current.version + 1,
+          action: 'inventory_item.archived',
+          fields: ['archivedAt'],
+        });
+        await refreshInventoryAlerts(c, deps, ownerId, current.id);
+        return (await readItem(c, ownerId, current.id, today))!;
+      });
     },
 
     async reverse(input) {

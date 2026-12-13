@@ -4,6 +4,7 @@ import { checkIdAndVersion } from '../medical/medical-input';
 import { INVALID, REQUIRED, asRecord, rejectUnknown } from '../shape';
 import type {
   AdjustStockInput,
+  ArchiveInventoryItemInput,
   CreateInventoryItemInput,
   DisposeStockInput,
   RestockInput,
@@ -85,6 +86,16 @@ export function parseUpdateInventoryItemInput(input: unknown): UpdateInventoryIt
   checkSettings(record, errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as UpdateInventoryItemInput;
+}
+
+/** The shape of an archive (IN-04): the item and the version last read. */
+export function parseArchiveInventoryItemInput(input: unknown): ArchiveInventoryItemInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['id', 'version'], errors);
+  checkIdAndVersion(record, errors);
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as ArchiveInventoryItemInput;
 }
 
 /** The shape of a restock (IN-02); quantity, label and date rules run afterwards. */
