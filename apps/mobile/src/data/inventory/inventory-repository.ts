@@ -20,7 +20,9 @@ import { UUID, badCursor, parsePageQuery } from '../paging';
 import { CHOOSE_CATEGORY, CHOOSE_ITEM_UNIT } from '../shape';
 import type { SqlConnection } from '../sql';
 import type {
+  AdjustStockInput,
   CreateInventoryItemInput,
+  DisposeStockInput,
   InventoryCategory,
   InventoryItem,
   InventoryItemDetail,
@@ -33,12 +35,14 @@ import type {
   UseStockInput,
 } from '../types';
 import {
+  parseAdjustStockInput,
   parseCreateInventoryItemInput,
+  parseDisposeStockInput,
   parseRestockInput,
   parseUpdateInventoryItemInput,
   parseUseStockInput,
 } from './inventory-input';
-import { recordUse } from './stock-movements';
+import { recordAdjust, recordDispose, recordUse } from './stock-movements';
 
 export const INVENTORY_CONFLICT_MESSAGE =
   'This item was changed elsewhere. Review the latest version and try again.';
@@ -103,6 +107,18 @@ export interface InventoryRepository {
    * the refreshed item). The item's `version` doesn't change.
    */
   use(input: UseStockInput): Promise<InventoryItemDetail>;
+  /**
+   * Records stock thrown away from one batch, expired or not, with a reason (IN-03): a `DISPOSE`
+   * transaction. Errors in order: shape; an unknown, another owner's or archived item or a batch not
+   * of this item (`NOT_FOUND`); quantity and reason together (`VALIDATION_FAILED`); more than the
+   * batch holds (`CONFLICT` with `details.current`).
+   */
+  dispose(input: DisposeStockInput): Promise<InventoryItemDetail>;
+  /**
+   * Corrects one batch's count by a signed `change`, with a reason (IN-03): an `ADJUST`
+   * transaction. Errors as `dispose`; the batch can't end below zero (`CONFLICT`).
+   */
+  adjust(input: AdjustStockInput): Promise<InventoryItemDetail>;
 }
 
 interface ItemRow {
@@ -533,6 +549,16 @@ export function createInventoryRepository(
     async use(input) {
       const dto = parseUseStockInput(input);
       return db.write(WRITE_TABLES, (c) => recordUse(c, deps, ownerId, dto));
+    },
+
+    async dispose(input) {
+      const dto = parseDisposeStockInput(input);
+      return db.write(WRITE_TABLES, (c) => recordDispose(c, deps, ownerId, dto));
+    },
+
+    async adjust(input) {
+      const dto = parseAdjustStockInput(input);
+      return db.write(WRITE_TABLES, (c) => recordAdjust(c, deps, ownerId, dto));
     },
   };
 }

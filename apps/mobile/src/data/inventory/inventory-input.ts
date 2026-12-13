@@ -3,7 +3,9 @@ import { validationFailed } from '../errors';
 import { checkIdAndVersion } from '../medical/medical-input';
 import { INVALID, REQUIRED, asRecord, rejectUnknown } from '../shape';
 import type {
+  AdjustStockInput,
   CreateInventoryItemInput,
+  DisposeStockInput,
   RestockInput,
   UpdateInventoryItemInput,
   UseStockInput,
@@ -81,7 +83,7 @@ export function parseRestockInput(input: unknown): RestockInput {
   return record as unknown as RestockInput;
 }
 
-/** `itemId` and the given keys must be strings; a missing one is `REQUIRED`. */
+/** The `required` keys must be strings (missing → `REQUIRED`); the `optional` ones too, if sent. */
 function checkIds(
   record: Record<string, unknown>,
   required: readonly string[],
@@ -107,4 +109,26 @@ export function parseUseStockInput(input: unknown): UseStockInput {
   else checkQuantity(record, 'quantity', errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as UseStockInput;
+}
+
+/** The shape shared by dispose and adjust: item, batch, an amount field and a reason. */
+function parseBatchChange(input: unknown, amount: 'quantity' | 'change'): Record<string, unknown> {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(record, ['itemId', 'batchId', amount, 'reason'], errors);
+  checkIds(record, ['itemId', 'batchId', 'reason'], [], errors);
+  if (record[amount] === undefined) errors[amount] = [REQUIRED];
+  else checkQuantity(record, amount, errors);
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record;
+}
+
+/** The shape of a disposal (IN-03); quantity and reason rules run afterwards. */
+export function parseDisposeStockInput(input: unknown): DisposeStockInput {
+  return parseBatchChange(input, 'quantity') as unknown as DisposeStockInput;
+}
+
+/** The shape of an adjustment (IN-03); change and reason rules run afterwards. */
+export function parseAdjustStockInput(input: unknown): AdjustStockInput {
+  return parseBatchChange(input, 'change') as unknown as AdjustStockInput;
 }

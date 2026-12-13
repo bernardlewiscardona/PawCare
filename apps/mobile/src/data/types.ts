@@ -977,6 +977,26 @@ export interface UseStockInput {
   prescriptionId?: string;
 }
 
+/** Records stock thrown away from one batch, expired or not (IN-03). */
+export interface DisposeStockInput {
+  itemId: string;
+  batchId: string;
+  /** More than 0 and at most the batch's balance. */
+  quantity: number | string;
+  /** 1–500 characters. */
+  reason: string;
+}
+
+/** Corrects one batch's count (IN-03). */
+export interface AdjustStockInput {
+  itemId: string;
+  batchId: string;
+  /** Signed, not 0 (`"-2"`, `"+1.5"`, `3`); the batch can't end below 0. */
+  change: number | string;
+  /** 1–500 characters. */
+  reason: string;
+}
+
 export interface InventoryListQuery {
   petId?: string;
   limit?: number;
