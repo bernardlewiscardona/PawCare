@@ -58,13 +58,13 @@ RM-02,Generate and deliver source-based reminders,User Story,RM,High,Done,,docs/
 RM-02-RX,Prescription dose reminders and exact alarms,Task,RM,High,Done,VC-02 RM-02,docs/spec/epics/RM.md
 RM-02-RX-APP,Exact-alarm prompt and settings row on the phone,Task,RM,High,Proposed,RM-02-RX LOCAL-01,docs/spec/epics/RM.md
 RM-02-AP,Appointment reminders,Task,RM,High,Done,AP-01 RM-02,docs/spec/epics/RM.md
-RM-02-IN,Inventory alert reminders,Task,RM,High,Proposed,IN-04 RM-02,docs/spec/epics/RM.md
+RM-02-IN,Inventory alert reminders,Task,RM,High,In Review,IN-04 RM-02,docs/superpowers/specs/2026-12-14-rm-02-in-inventory-alert-reminders-design.md
 RM-02-APP,Notification tap routing and delayed label,Task,RM,High,Proposed,RM-02 RM-04,docs/spec/epics/RM.md
 RM-03,Create and manage a custom reminder,User Story,RM,Medium,Done,PF-02 RM-01 RM-02,docs/spec/epics/RM.md
 RM-03-APP,Custom reminder form and list on the phone data layer,Task,RM,Medium,Proposed,RM-03 LOCAL-01,docs/spec/epics/RM.md
 RM-04,Review and act on reminder occurrences,User Story,RM,High,Done,RM-02 RM-03,docs/spec/epics/RM.md
 RM-04-AP,Appointment snooze limit and actions in the reminder inbox,Task,RM,High,Done,RM-04 RM-02-AP,docs/spec/epics/RM.md
-RM-04-APP,Reminder inbox screen and badge on the phone data layer,Task,RM,High,Proposed,RM-04 LOCAL-01,docs/spec/epics/RM.md
+RM-04-APP,"Reminder inbox screen and badge on the phone data layer, with supply reminders (no pet, Open supply, no Mark done)",Task,RM,High,Proposed,RM-04 RM-02-IN LOCAL-01,docs/spec/epics/RM.md
 IN-01,Register household pet supplies,User Story,IN,Medium,Done,FN-01 PF-02,docs/spec/epics/IN.md
 IN-01-APP,Supply item form and list on the phone data layer,Task,IN,Medium,Proposed,IN-01 LOCAL-01,docs/spec/epics/IN.md
 IN-02,Add stock and track expiry batches,User Story,IN,Medium,Done,IN-01,docs/spec/epics/IN.md
@@ -73,7 +73,7 @@ IN-03,"Record use, disposal, and stock corrections",User Story,IN,Medium,Done,IN
 IN-03-APP,"Use, dispose, adjust and reverse sheets with activity list on the phone data layer",Task,IN,Medium,Proposed,IN-03 IN-02-APP,docs/superpowers/specs/2026-12-13-in-03-record-use-design.md
 IN-03-RX,Link a prescription to a household supply on the phone data layer,Task,IN,Medium,Done,IN-03 VC-02,docs/superpowers/specs/2026-12-14-in-03-rx-link-prescription-design.md
 IN-03-RX-APP,Supply picker on the prescription form on the phone data layer,Task,IN,Medium,Proposed,IN-03-RX VC-02-APP,docs/superpowers/specs/2026-12-14-in-03-rx-link-prescription-design.md
-IN-04,Configure low-stock and expiry alerts,User Story,IN,Medium,In Progress,IN-01 IN-02 IN-03 RM-02,docs/spec/epics/IN.md
+IN-04,Configure low-stock and expiry alerts,User Story,IN,Medium,In Review,IN-01 IN-02 IN-03 RM-02,docs/spec/epics/IN.md
 IN-04-APP,"Threshold and expiry-lead fields, Low stock and expiring badges, and Archive on the phone data layer",Task,IN,Medium,Proposed,IN-04 IN-03-APP,docs/superpowers/specs/2026-12-14-in-04-stock-alerts-design.md
 LOCAL-01,Local-first foundation on the phone,Task,FN,High,Done,PF-02,docs/superpowers/specs/2026-11-24-local-first-foundation-design.md
 LOCAL-01-IOS,Verify the phone database on iOS,Task,FN,Medium,Proposed,LOCAL-01,docs/superpowers/specs/2026-11-24-local-first-foundation-design.md
