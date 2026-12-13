@@ -19,6 +19,9 @@ export const WATCHED_TABLES: readonly TableName[] = [
   'dose_logs',
   'custom_reminders',
   'appointments',
+  // RM-02-IN: every inventory write declares it and the pass doesn't (the pass writes
+  // `inventory_alerts`, which is therefore not watched).
+  'inventory_items',
 ];
 
 export interface RunnerDeps {
