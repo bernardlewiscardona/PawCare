@@ -87,6 +87,7 @@ export type {
   UseStockInput,
   DisposeStockInput,
   AdjustStockInput,
+  ArchiveInventoryItemInput,
   ReverseStockInput,
   StockTransactionType,
   StockActivityEntry,
@@ -100,7 +101,11 @@ export type {
   InventoryPage,
 } from './types';
 export type { InventoryRepository } from './inventory/inventory-repository';
-export { EXPIRED_RESTOCK_MESSAGE, EXPIRY_LEAD_MESSAGE } from './inventory/inventory-repository';
+export {
+  ARCHIVE_NOT_EMPTY_MESSAGE,
+  EXPIRED_RESTOCK_MESSAGE,
+  EXPIRY_LEAD_MESSAGE,
+} from './inventory/inventory-repository';
 export {
   ALREADY_REVERSED_MESSAGE,
   BATCH_LIMIT_MESSAGE,

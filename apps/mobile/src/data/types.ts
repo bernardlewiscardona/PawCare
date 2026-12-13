@@ -997,6 +997,12 @@ export interface UpdateInventoryItemInput {
   expiryLeadDays?: 7 | 30;
 }
 
+/** IN-04: archives a supply that holds no stock. */
+export interface ArchiveInventoryItemInput {
+  id: string;
+  version: number;
+}
+
 /** Adds stock as a new batch (IN-02). */
 export interface RestockInput {
   itemId: string;
