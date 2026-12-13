@@ -25,7 +25,7 @@ and go stale when the date changes, so they don't fit.
 - `restock({ itemId, quantity, batchLabel?, expiresOn?, confirmExpired? })` writes, in one
   transaction: a new `stock_batches` row, a `RESTOCK` transaction (`request_key` = its own ID, as in
   IN-01), its single positive entry (the trigger raises the batch balance), and a `change_log` row
-  (`stock_transaction`, created; field names only). Returns the updated `InventoryItem`.
+  (`stock_transaction`, created; field names only). Returns the item with its batches, as `get` does.
   - Every restock makes a new batch, even with the same label (and the same or a different expiry).
   - `quantity` follows the IN-01 quantity rule, but must be **> 0**.
   - `batchLabel`: trimmed, 1–100 characters, optional.
