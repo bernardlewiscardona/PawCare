@@ -143,6 +143,20 @@ describe('reminder runner', () => {
     expect(runs(s.calls)).toBe(2);
   });
 
+  it('watches inventory items, but not the alerts the pass writes', async () => {
+    expect(WATCHED_TABLES).toContain('inventory_items');
+    expect(WATCHED_TABLES).not.toContain('inventory_alerts');
+    const s = setup();
+    createReminderRunner(s.deps).start();
+    await flush();
+    s.emit('inventory_alerts');
+    await flush();
+    expect(runs(s.calls)).toBe(1);
+    s.emit('inventory_items');
+    await flush();
+    expect(runs(s.calls)).toBe(2);
+  });
+
   it('watches custom reminders', () => {
     expect(WATCHED_TABLES).toContain('custom_reminders');
   });
