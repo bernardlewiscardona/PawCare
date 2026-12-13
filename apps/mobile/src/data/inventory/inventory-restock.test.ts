@@ -41,6 +41,7 @@ describe('inventory: restock', () => {
           status: 'USABLE',
         },
       ],
+      prescriptions: [],
     });
     expect(result.version).toBe(1);
     expect(result.updatedAt).toBe(item.updatedAt);

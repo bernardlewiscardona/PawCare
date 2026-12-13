@@ -83,7 +83,8 @@ export interface InventoryRepository {
   create(input: CreateInventoryItemInput): Promise<InventoryItem>;
   /**
    * The item with its batches that have stock left, each with its expiry status for the owner's
-   * local date (IN-02). Unknown, malformed or another owner's → `NOT_FOUND`.
+   * local date (IN-02), and the prescriptions linked to it that `use` accepts (IN-03-RX). Unknown,
+   * malformed or another owner's → `NOT_FOUND`.
    */
   get(id: string): Promise<InventoryItemDetail>;
   /**
@@ -256,6 +257,22 @@ export async function readItemDetail(
      ORDER BY expires_on IS NULL, expires_on, created_at, id`,
     [ownerId, item.id],
   );
+  // IN-03-RX: the linked prescriptions `use` accepts (see readPrescription in stock-movements.ts).
+  const prescriptions = await c.all<{
+    id: string;
+    pet_id: string;
+    pet_name: string;
+    medication_name: string;
+  }>(
+    `SELECT p.record_id AS id, p.pet_id, pet.name AS pet_name, p.medication_name
+     FROM prescriptions p
+     JOIN care_records r ON r.owner_id = p.owner_id AND r.id = p.record_id
+     JOIN pets pet ON pet.owner_id = p.owner_id AND pet.id = p.pet_id
+     WHERE p.owner_id = ? AND p.inventory_item_id = ? AND r.status = 'ACTIVE'
+       AND pet.archived_at IS NULL
+     ORDER BY p.medication_name COLLATE NOCASE, p.record_id`,
+    [ownerId, item.id],
+  );
   return {
     ...item,
     batches: rows.map((row) => ({
@@ -264,6 +281,12 @@ export async function readItemDetail(
       expiresOn: row.expires_on,
       remainingQuantity: fromMilli(row.remaining_milli),
       status: batchExpiryStatus(row.expires_on, today),
+    })),
+    prescriptions: prescriptions.map((row) => ({
+      id: row.id,
+      petId: row.pet_id,
+      petName: row.pet_name,
+      medicationName: row.medication_name,
     })),
   };
 }

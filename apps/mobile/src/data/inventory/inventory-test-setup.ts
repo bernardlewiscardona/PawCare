@@ -115,15 +115,6 @@ export const ledgerCounts = (db: Database) =>
     return out;
   });
 
-/** Tests only: links a prescription to a supply. The data contract can't set this link yet. */
-export const linkPrescription = (db: Database, prescriptionId: string, itemId: string) =>
-  db.write(['prescriptions'], (c) =>
-    c.run('UPDATE prescriptions SET inventory_item_id = ? WHERE record_id = ?', [
-      itemId,
-      prescriptionId,
-    ]),
-  );
-
 /** Tests only: voids a care record straight in the database. */
 export const voidRecord = (db: Database, recordId: string) =>
   db.write(['care_records'], (c) =>
