@@ -126,14 +126,13 @@ describe('toPositiveMilli', () => {
 });
 
 describe('normalizeStockBatchLabel', () => {
-  it('trims and limits to 100 characters', () => {
+  it('trims, limits to 100 characters and reads blank as no label', () => {
     expect(normalizeStockBatchLabel('  Lot A7 ')).toBe('Lot A7');
     expect(normalizeStockBatchLabel('x'.repeat(100))).toBe('x'.repeat(100));
     expect(normalizeStockBatchLabel('x'.repeat(101))).toEqual({
       error: 'Enter a label of 1–100 characters.',
     });
-    expect(normalizeStockBatchLabel('   ')).toEqual({
-      error: 'Enter a label of 1–100 characters.',
-    });
+    expect(normalizeStockBatchLabel('   ')).toBeNull();
+    expect(normalizeStockBatchLabel('')).toBeNull();
   });
 });

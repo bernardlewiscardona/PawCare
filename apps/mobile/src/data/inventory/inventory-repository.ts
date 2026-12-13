@@ -468,7 +468,7 @@ export function createInventoryRepository(
         const milli = toPositiveMilli(dto.quantity, item.unit);
         if (isRuleError(milli)) errors.quantity = [milli.error];
         let label: string | null = null;
-        if (dto.batchLabel != null && dto.batchLabel.trim() !== '') {
+        if (dto.batchLabel != null) {
           const checked = normalizeStockBatchLabel(dto.batchLabel);
           if (isRuleError(checked)) errors.batchLabel = [checked.error];
           else label = checked;
