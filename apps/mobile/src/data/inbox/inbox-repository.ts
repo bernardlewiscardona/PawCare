@@ -316,8 +316,7 @@ export function createInboxRepository(
       if (!found) return unavailable();
       // A notification tapped before the pass ran: deliver (or suppress) it first.
       const runPass = found.state === 'PENDING' && found.trigger_at_utc <= now;
-      const markRead =
-        found.state === 'AVAILABLE' && found.read_at === null && found.hidden === 0;
+      const markRead = found.state === 'AVAILABLE' && found.read_at === null && found.hidden === 0;
       // Nothing to write: answer from a read, so watchers aren't woken for nothing.
       if (!runPass && !markRead) return db.read((c) => answer(c, id));
 
