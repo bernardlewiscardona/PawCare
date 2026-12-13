@@ -82,6 +82,7 @@ export type {
   InventoryPetLink,
   InventoryItem,
   InventoryItemDetail,
+  RestockInput,
   StockBatch,
   BatchExpiryStatus,
   CreateInventoryItemInput,
@@ -90,6 +91,7 @@ export type {
   InventoryPage,
 } from './types';
 export type { InventoryRepository } from './inventory/inventory-repository';
+export { EXPIRED_RESTOCK_MESSAGE } from './inventory/inventory-repository';
 export type { AttachmentRepository } from './attachments/attachment-repository';
 export type { AppointmentRepository } from './appointments/appointment-repository';
 export type { InboxRepository } from './inbox/inbox-repository';

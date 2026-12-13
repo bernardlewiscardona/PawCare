@@ -2,7 +2,7 @@ import type { FieldErrors } from '@pawcare/core';
 import { validationFailed } from '../errors';
 import { checkIdAndVersion } from '../medical/medical-input';
 import { INVALID, REQUIRED, asRecord, rejectUnknown } from '../shape';
-import type { CreateInventoryItemInput, UpdateInventoryItemInput } from '../types';
+import type { CreateInventoryItemInput, RestockInput, UpdateInventoryItemInput } from '../types';
 
 function checkPetIds(record: Record<string, unknown>, errors: FieldErrors): void {
   const { petIds } = record;
@@ -49,4 +49,29 @@ export function parseUpdateInventoryItemInput(input: unknown): UpdateInventoryIt
   checkPetIds(record, errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as UpdateInventoryItemInput;
+}
+
+/** The shape of a restock (IN-02); quantity, label and date rules run afterwards. */
+export function parseRestockInput(input: unknown): RestockInput {
+  const record = asRecord(input);
+  const errors: FieldErrors = {};
+  rejectUnknown(
+    record,
+    ['itemId', 'quantity', 'batchLabel', 'expiresOn', 'confirmExpired'],
+    errors,
+  );
+  if (record.itemId === undefined) errors.itemId = [REQUIRED];
+  else if (typeof record.itemId !== 'string') errors.itemId = [INVALID];
+  if (record.quantity === undefined) errors.quantity = [REQUIRED];
+  else checkQuantity(record, 'quantity', errors);
+  for (const field of ['batchLabel', 'expiresOn']) {
+    const value = record[field];
+    if (value !== undefined && value !== null && typeof value !== 'string')
+      errors[field] = [INVALID];
+  }
+  if (record.confirmExpired !== undefined && typeof record.confirmExpired !== 'boolean') {
+    errors.confirmExpired = [INVALID];
+  }
+  if (Object.keys(errors).length > 0) throw validationFailed(errors);
+  return record as unknown as RestockInput;
 }
