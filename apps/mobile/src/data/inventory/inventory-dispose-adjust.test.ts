@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ErrorCode } from '@pawcare/core';
 import { INVALID, NOT_ALLOWED, REQUIRED } from '../shape';
-import { NOT_ENOUGH_STOCK_MESSAGE } from './stock-movements';
+import { BATCH_LIMIT_MESSAGE, NOT_ENOUGH_STOCK_MESSAGE } from './stock-movements';
 import {
   NOW,
   addBatch,
@@ -173,6 +173,19 @@ describe('inventory: adjust', () => {
     );
     expect(error.code).toBe(ErrorCode.CONFLICT);
     expect(error.message).toBe(NOT_ENOUGH_STOCK_MESSAGE);
+    expect(error.details).toEqual({ current: await inventory.get(item.id) });
+    expect(await ledgerCounts(db)).toEqual(before);
+  });
+
+  it('refuses an adjustment over the most a batch can hold', async () => {
+    const { inventory, db, ownerId, item } = await setupStock();
+    const full = await addBatch(db, ownerId, item.id, { quantityMilli: 999_999_999_999 });
+    const before = await ledgerCounts(db);
+    const error = await rejection(
+      inventory.adjust({ itemId: item.id, batchId: full, change: '0.001', reason: 'Recount' }),
+    );
+    expect(error.code).toBe(ErrorCode.CONFLICT);
+    expect(error.message).toBe(BATCH_LIMIT_MESSAGE);
     expect(error.details).toEqual({ current: await inventory.get(item.id) });
     expect(await ledgerCounts(db)).toEqual(before);
   });

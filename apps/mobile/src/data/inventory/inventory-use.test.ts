@@ -153,6 +153,21 @@ describe('inventory: use', () => {
     expect(balances(result).T).toBeUndefined();
   });
 
+  it("uses a batch dated the owner's today when the UTC date is already tomorrow", async () => {
+    const { inventory, db, ownerId, item, X } = await setupStock();
+    // 02:00Z on 11 Dec is still 10 Dec in Los Angeles: a batch dated 10 Dec is usable there.
+    await db.write(['owners'], (c) =>
+      c.run("UPDATE owners SET time_zone = 'America/Los_Angeles' WHERE id = ?", [ownerId]),
+    );
+    const chosen = await inventory.use({ itemId: item.id, quantity: 1, batchId: X });
+    expect(balances(chosen).X).toBe(4);
+    expect(chosen.batches.find((b) => b.batchLabel === 'X')!.status).toBe('USABLE');
+    // The default order now starts with X (10 Dec), the earliest usable expiry.
+    const result = await inventory.use({ itemId: item.id, quantity: 4 });
+    expect(balances(result).X).toBeUndefined();
+    expect(balances(result).A).toBe(3);
+  });
+
   it('uses the whole usable balance, then refuses one more', async () => {
     const { inventory, db, item } = await setupStock();
     const result = await inventory.use({ itemId: item.id, quantity: '17' });
@@ -288,6 +303,8 @@ describe('inventory: use', () => {
       startsOn: '2026-12-01',
       scheduleMode: 'AS_NEEDED',
     });
+    const forArchived = await prescribe(mochi.id);
+    await linkPrescription(db, forArchived.id, item.id);
     await archivePet(db, mochi.id);
     await db.write(['inventory_pets'], (c) =>
       c.run(
@@ -319,6 +336,7 @@ describe('inventory: use', () => {
       { itemId: item.id, quantity: 1, petId: other.petId },
       { itemId: item.id, quantity: 1, petId: mochi.id },
       { itemId: item.id, quantity: 1, prescriptionId: voided.id },
+      { itemId: item.id, quantity: 1, prescriptionId: forArchived.id },
       { itemId: item.id, quantity: 1, prescriptionId: theirs.id },
       { itemId: item.id, quantity: 1, prescriptionId: 'nope' },
     ]) {

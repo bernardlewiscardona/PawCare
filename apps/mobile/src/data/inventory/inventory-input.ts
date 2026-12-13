@@ -86,7 +86,7 @@ export function parseRestockInput(input: unknown): RestockInput {
 }
 
 /** The `required` keys must be strings (missing → `REQUIRED`); the `optional` ones too, if sent. */
-function checkIds(
+function checkStrings(
   record: Record<string, unknown>,
   required: readonly string[],
   optional: readonly string[],
@@ -106,7 +106,7 @@ export function parseUseStockInput(input: unknown): UseStockInput {
   const record = asRecord(input);
   const errors: FieldErrors = {};
   rejectUnknown(record, ['itemId', 'quantity', 'batchId', 'petId', 'prescriptionId'], errors);
-  checkIds(record, ['itemId'], ['batchId', 'petId', 'prescriptionId'], errors);
+  checkStrings(record, ['itemId'], ['batchId', 'petId', 'prescriptionId'], errors);
   if (record.quantity === undefined) errors.quantity = [REQUIRED];
   else checkQuantity(record, 'quantity', errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
@@ -118,7 +118,7 @@ function parseBatchChange(input: unknown, amount: 'quantity' | 'change'): Record
   const record = asRecord(input);
   const errors: FieldErrors = {};
   rejectUnknown(record, ['itemId', 'batchId', amount, 'reason'], errors);
-  checkIds(record, ['itemId', 'batchId', 'reason'], [], errors);
+  checkStrings(record, ['itemId', 'batchId', 'reason'], [], errors);
   if (record[amount] === undefined) errors[amount] = [REQUIRED];
   else checkQuantity(record, amount, errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
@@ -140,7 +140,7 @@ export function parseStockActivityQuery(input: unknown): StockActivityQuery {
   const record = asRecord(input);
   const errors: FieldErrors = {};
   rejectUnknown(record, ['itemId', 'limit', 'cursor'], errors);
-  checkIds(record, ['itemId'], [], errors);
+  checkStrings(record, ['itemId'], [], errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as StockActivityQuery;
 }
@@ -150,7 +150,7 @@ export function parseReverseStockInput(input: unknown): ReverseStockInput {
   const record = asRecord(input);
   const errors: FieldErrors = {};
   rejectUnknown(record, ['itemId', 'transactionId'], errors);
-  checkIds(record, ['itemId', 'transactionId'], [], errors);
+  checkStrings(record, ['itemId', 'transactionId'], [], errors);
   if (Object.keys(errors).length > 0) throw validationFailed(errors);
   return record as unknown as ReverseStockInput;
 }

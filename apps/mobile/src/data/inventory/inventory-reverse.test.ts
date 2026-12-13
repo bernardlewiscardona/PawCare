@@ -5,6 +5,7 @@ import type { StockTransactionType } from '../types';
 import { createInventoryRepository } from './inventory-repository';
 import {
   ALREADY_REVERSED_MESSAGE,
+  BATCH_LIMIT_MESSAGE,
   NOT_REVERSIBLE_MESSAGE,
   REVERSAL_BLOCKED_MESSAGE,
 } from './stock-movements';
@@ -138,6 +139,22 @@ describe('inventory: reverse', () => {
     );
     expect(error.code).toBe(ErrorCode.CONFLICT);
     expect(error.message).toBe(REVERSAL_BLOCKED_MESSAGE);
+    expect(error.details).toEqual({ current: await inventory.get(item.id) });
+    expect(await ledgerCounts(db)).toEqual(before);
+  });
+
+  it('blocks a reversal that would take a batch over the most it can hold', async () => {
+    const { inventory, db, ownerId, item, latest } = await setupStock();
+    const full = await addBatch(db, ownerId, item.id, { quantityMilli: 999_999_999_999 });
+    await inventory.dispose({ itemId: item.id, batchId: full, quantity: 1, reason: 'Spilled' });
+    const disposal = await latest('DISPOSE');
+    await inventory.adjust({ itemId: item.id, batchId: full, change: 1, reason: 'Recount' });
+    const before = await ledgerCounts(db);
+    const error = await rejection(
+      inventory.reverse({ itemId: item.id, transactionId: disposal.id }),
+    );
+    expect(error.code).toBe(ErrorCode.CONFLICT);
+    expect(error.message).toBe(BATCH_LIMIT_MESSAGE);
     expect(error.details).toEqual({ current: await inventory.get(item.id) });
     expect(await ledgerCounts(db)).toEqual(before);
   });
