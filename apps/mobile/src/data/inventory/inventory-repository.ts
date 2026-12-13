@@ -31,6 +31,8 @@ import type {
   InventoryPetLink,
   InventoryUnit,
   RestockInput,
+  StockActivityPage,
+  StockActivityQuery,
   UpdateInventoryItemInput,
   UseStockInput,
 } from '../types';
@@ -39,10 +41,11 @@ import {
   parseCreateInventoryItemInput,
   parseDisposeStockInput,
   parseRestockInput,
+  parseStockActivityQuery,
   parseUpdateInventoryItemInput,
   parseUseStockInput,
 } from './inventory-input';
-import { recordAdjust, recordDispose, recordUse } from './stock-movements';
+import { readActivity, recordAdjust, recordDispose, recordUse } from './stock-movements';
 
 export const INVENTORY_CONFLICT_MESSAGE =
   'This item was changed elsewhere. Review the latest version and try again.';
@@ -119,6 +122,12 @@ export interface InventoryRepository {
    * transaction. Errors as `dispose`; the batch can't end below zero (`CONFLICT`).
    */
   adjust(input: AdjustStockInput): Promise<InventoryItemDetail>;
+  /**
+   * The item's stock transactions, newest first, each with its batches and what it reverses or was
+   * reversed by (IN-03); default 20, at most 100. Archived items are readable. Unknown, malformed
+   * or another owner's item → `NOT_FOUND`.
+   */
+  activity(query: StockActivityQuery): Promise<StockActivityPage>;
 }
 
 interface ItemRow {
@@ -559,6 +568,11 @@ export function createInventoryRepository(
     async adjust(input) {
       const dto = parseAdjustStockInput(input);
       return db.write(WRITE_TABLES, (c) => recordAdjust(c, deps, ownerId, dto));
+    },
+
+    async activity(query) {
+      const dto = parseStockActivityQuery(query);
+      return db.read((c) => readActivity(c, ownerId, dto));
     },
   };
 }
