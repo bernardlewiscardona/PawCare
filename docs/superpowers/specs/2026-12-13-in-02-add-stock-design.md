@@ -75,3 +75,16 @@ bump the item's `version` or `updated_at`; ledger writes can't conflict (each ma
 Use, disposal, corrections and reversals (IN-03); thresholds, expiry alerts and archiving items
 (IN-04); screens (`IN-02-APP`). *Our call:* `create` keeps IN-01's contract (the opening batch has no
 label or expiry); stock with an expiry is recorded with `restock`.
+
+## Notes for IN-02-APP (screens)
+
+Found by the IN-02 spec check; the data layer can't do these, so the screens must.
+
+- **Midnight refresh.** Expiry status is worked out at read time, but `useLiveQuery` only re-reads
+  after a write. An item screen left open past midnight (owner's zone) would still show a batch as
+  Usable and count it in usable quantity. Re-read at the owner's next local midnight, as Care Due
+  does with `nextLocalMidnight` (`@pawcare/core`), and when the app returns to the foreground.
+- **Double tap.** The phone takes no request IDs, so every `restock` call that commits makes its own
+  batch: a second tap adds the stock twice. Disable the submit button from the first tap until the
+  call settles, and keep the entered values on error. After the expired-date confirmation, resend
+  the same values with `confirmExpired: true` once.
