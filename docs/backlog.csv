@@ -65,9 +65,10 @@ RM-03-APP,Custom reminder form and list on the phone data layer,Task,RM,Medium,P
 RM-04,Review and act on reminder occurrences,User Story,RM,High,Done,RM-02 RM-03,docs/spec/epics/RM.md
 RM-04-AP,Appointment snooze limit and actions in the reminder inbox,Task,RM,High,Done,RM-04 RM-02-AP,docs/spec/epics/RM.md
 RM-04-APP,Reminder inbox screen and badge on the phone data layer,Task,RM,High,Proposed,RM-04 LOCAL-01,docs/spec/epics/RM.md
-IN-01,Register household pet supplies,User Story,IN,Medium,In Review,FN-01 PF-02,docs/spec/epics/IN.md
+IN-01,Register household pet supplies,User Story,IN,Medium,Done,FN-01 PF-02,docs/spec/epics/IN.md
 IN-01-APP,Supply item form and list on the phone data layer,Task,IN,Medium,Proposed,IN-01 LOCAL-01,docs/spec/epics/IN.md
-IN-02,Add stock and track expiry batches,User Story,IN,Medium,Proposed,IN-01,docs/spec/epics/IN.md
+IN-02,Add stock and track expiry batches,User Story,IN,Medium,In Progress,IN-01,docs/spec/epics/IN.md
+IN-02-APP,Restock form and batch list with expiry status on the phone data layer,Task,IN,Medium,Proposed,IN-02 IN-01-APP,docs/spec/epics/IN.md
 IN-03,"Record use, disposal, and stock corrections",User Story,IN,Medium,Proposed,IN-02,docs/spec/epics/IN.md
 IN-04,Configure low-stock and expiry alerts,User Story,IN,Medium,Proposed,IN-01 IN-02 IN-03 RM-02,docs/spec/epics/IN.md
 LOCAL-01,Local-first foundation on the phone,Task,FN,High,Done,PF-02,docs/superpowers/specs/2026-11-24-local-first-foundation-design.md
