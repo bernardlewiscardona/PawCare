@@ -91,8 +91,9 @@ export interface InventoryRepository {
    * Registers a household supply (IN-01): the item, its pet links, an opening batch and the
    * `OPENING` transaction with its entry, and the change log, in one write. `initialQuantity`
    * defaults to 0. IN-04: `lowStockThreshold` (a quantity by the same rule; none when not sent)
-   * and `expiryLeadDays` (7 or 30, default 7). Errors in order: shape (`VALIDATION_FAILED`), a pet that is unknown, another
-   * owner's or archived (`NOT_FOUND`), then every field error together (`VALIDATION_FAILED`).
+   * and `expiryLeadDays` (7 or 30, default 7). Errors in order: shape (`VALIDATION_FAILED`), a
+   * pet that is unknown, another owner's or archived (`NOT_FOUND`), then every field error
+   * together (`VALIDATION_FAILED`).
    */
   create(input: CreateInventoryItemInput): Promise<InventoryItem>;
   /**
@@ -382,7 +383,7 @@ function isUnit(value: string): value is InventoryUnit {
  * IN-04: the threshold in thousandths of `unit` (`null` clears it, `undefined` keeps it) and the
  * lead; errors go on `lowStockThreshold` (IN-01's quantity rule) and `expiryLeadDays`.
  */
-function checkSettings(
+function checkSettingRules(
   dto: { lowStockThreshold?: number | string | null; expiryLeadDays?: number },
   unit: InventoryUnit,
   errors: FieldErrors,
@@ -421,8 +422,12 @@ export function createInventoryRepository(
   ownerId: string,
 ): InventoryRepository {
   /** A stock movement, then (IN-04) its supply's alerts, in the same write. */
-  async function withAlerts<T>(c: SqlConnection, itemId: string, movement: Promise<T>): Promise<T> {
-    const result = await movement;
+  async function withAlerts<T>(
+    c: SqlConnection,
+    itemId: string,
+    movement: () => Promise<T>,
+  ): Promise<T> {
+    const result = await movement();
     await refreshInventoryAlerts(c, deps, ownerId, itemId);
     return result;
   }
@@ -442,7 +447,7 @@ export function createInventoryRepository(
         // error shows at the same time.
         const milli = toMilli(dto.initialQuantity ?? 0, unitOk ? dto.unit : 'GRAM');
         if (isRuleError(milli)) errors.initialQuantity = [milli.error];
-        const { threshold, lead } = checkSettings(dto, unitOk ? dto.unit : 'GRAM', errors);
+        const { threshold, lead } = checkSettingRules(dto, unitOk ? dto.unit : 'GRAM', errors);
         if (Object.keys(errors).length > 0) throw validationFailed(errors);
 
         const at = deps.now().toISOString();
@@ -520,10 +525,12 @@ export function createInventoryRepository(
         const category = dto.category ?? current.category;
         if (dto.category !== undefined) checkCategory(dto.category, errors);
         if (dto.unit !== undefined && dto.unit !== current.unit) errors.unit = [UNIT_FIXED_MESSAGE];
-        const settings = checkSettings(dto, current.unit, errors);
+        const settings = checkSettingRules(dto, current.unit, errors);
         if (Object.keys(errors).length > 0) throw validationFailed(errors);
-        const held =
-          current.lowStockThreshold === null ? null : Math.round(current.lowStockThreshold * 1000);
+        const held = (await c.get<{ milli: number | null }>(
+          'SELECT low_stock_threshold_milli AS milli FROM inventory_items WHERE owner_id = ? AND id = ?',
+          [ownerId, current.id],
+        ))!.milli;
         const threshold = settings.threshold === undefined ? held : settings.threshold;
         const lead = settings.lead ?? current.expiryLeadDays;
 
@@ -679,21 +686,21 @@ export function createInventoryRepository(
     async use(input) {
       const dto = parseUseStockInput(input);
       return db.write(WRITE_TABLES, (c) =>
-        withAlerts(c, dto.itemId, recordUse(c, deps, ownerId, dto)),
+        withAlerts(c, dto.itemId, () => recordUse(c, deps, ownerId, dto)),
       );
     },
 
     async dispose(input) {
       const dto = parseDisposeStockInput(input);
       return db.write(WRITE_TABLES, (c) =>
-        withAlerts(c, dto.itemId, recordDispose(c, deps, ownerId, dto)),
+        withAlerts(c, dto.itemId, () => recordDispose(c, deps, ownerId, dto)),
       );
     },
 
     async adjust(input) {
       const dto = parseAdjustStockInput(input);
       return db.write(WRITE_TABLES, (c) =>
-        withAlerts(c, dto.itemId, recordAdjust(c, deps, ownerId, dto)),
+        withAlerts(c, dto.itemId, () => recordAdjust(c, deps, ownerId, dto)),
       );
     },
 
@@ -736,7 +743,7 @@ export function createInventoryRepository(
     async reverse(input) {
       const dto = parseReverseStockInput(input);
       return db.write(WRITE_TABLES, (c) =>
-        withAlerts(c, dto.itemId, recordReverse(c, deps, ownerId, dto)),
+        withAlerts(c, dto.itemId, () => recordReverse(c, deps, ownerId, dto)),
       );
     },
   };
