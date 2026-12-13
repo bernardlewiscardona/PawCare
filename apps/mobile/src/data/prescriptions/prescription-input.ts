@@ -97,9 +97,10 @@ export function parseVoidPrescriptionInput(input: unknown): VoidPrescriptionInpu
 }
 
 /**
- * Checks the shape of an update (VC-02-EDIT). `null` clears `prescriberName` and `endsOn`;
- * `stoppedAt` accepts only `null` (undo a Stop). The other fields can't be null, and the pet can't
- * change. The field rules run in the repository against the merged record.
+ * Checks the shape of an update (VC-02-EDIT). `null` clears `prescriberName`, `endsOn` and the
+ * supply link `inventoryItemId` (IN-03-RX); `stoppedAt` accepts only `null` (undo a Stop). The
+ * other fields can't be null, and the pet can't change. The field rules run in the repository
+ * against the merged record.
  */
 export function parseUpdatePrescriptionInput(input: unknown): UpdatePrescriptionInput {
   const record = asRecord(input);

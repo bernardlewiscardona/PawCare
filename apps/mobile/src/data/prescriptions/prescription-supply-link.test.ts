@@ -10,6 +10,7 @@ import {
   voidRecord,
 } from '../inventory/inventory-test-setup';
 import { INVALID } from '../shape';
+import { createPrescriptionRepository } from './prescription-repository';
 import type { CreatePrescriptionInput, UpdatePrescriptionInput } from '../types';
 
 // IN-03-RX: a prescription links to the household supply it is given from. The link implies no
@@ -117,13 +118,14 @@ describe('prescriptions.create: supply link (IN-03-RX)', () => {
     expect(fieldsOf(e).inventoryItemId).toEqual([INVALID]);
   });
 
-  it('an unknown pet is NOT_FOUND before the item, and the item before field errors', async () => {
+  // The pet and the item are both checked before the field rules. Which of the two answers first
+  // can't be seen, since both answer the same generic NOT_FOUND.
+  it('an archived pet is NOT_FOUND with a valid item, and a bad item comes before field errors', async () => {
     const t = await setup();
     await archivePet(t.db, t.rex.id);
-    const e = await rejection(
-      t.prescriptions.create({ ...t.base, inventoryItemId: crypto.randomUUID() }),
-    );
+    const e = await rejection(t.prescriptions.create({ ...t.base, inventoryItemId: t.item.id }));
     expect(e.code).toBe('NOT_FOUND');
+    expect(await prescriptionCount(t.db)).toBe(0);
     const u = await rejection(
       t.prescriptions.create({
         ...t.base,
@@ -236,6 +238,26 @@ describe('prescriptions.update: supply link (IN-03-RX)', () => {
       expect(e.code).toBe('NOT_FOUND');
     }
     expect(await t.prescriptions.get(rx.id)).toEqual(rx);
+  });
+
+  it('another owner’s prescription is NOT_FOUND with one of your own items, and stays as it was', async () => {
+    const t = await setup();
+    const other = await addOtherOwnerItem(t.db);
+    const theirs = createPrescriptionRepository(t.db, t.deps, other.ownerId);
+    const rx = await theirs.create({
+      petId: other.petId,
+      medicationName: 'Theirs',
+      doseInstructions: '1 tablet',
+      startsOn: '2026-12-01',
+      scheduleMode: 'AS_NEEDED',
+      inventoryItemId: other.itemId,
+    });
+    const e = await rejection(
+      t.prescriptions.update({ id: rx.id, version: 1, inventoryItemId: t.item.id }),
+    );
+    expect(e.code).toBe('NOT_FOUND');
+    expect(e.details).toBeNull();
+    expect(await theirs.get(rx.id)).toEqual(rx);
   });
 
   it('an unusable item is NOT_FOUND before a stale version', async () => {
