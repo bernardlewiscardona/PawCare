@@ -49,6 +49,7 @@ import {
   parseUpdateInventoryItemInput,
   parseUseStockInput,
 } from './inventory-input';
+import { refreshInventoryAlerts } from './alerts';
 import {
   readActivity,
   recordAdjust,
@@ -75,6 +76,7 @@ export const WRITE_TABLES: readonly TableName[] = [
   'stock_batches',
   'stock_transactions',
   'stock_entries',
+  'inventory_alerts',
   'change_log',
 ];
 
@@ -403,6 +405,13 @@ export function createInventoryRepository(
   deps: DataDeps,
   ownerId: string,
 ): InventoryRepository {
+  /** A stock movement, then (IN-04) its supply's alerts, in the same write. */
+  async function withAlerts<T>(c: SqlConnection, itemId: string, movement: Promise<T>): Promise<T> {
+    const result = await movement;
+    await refreshInventoryAlerts(c, deps, ownerId, itemId);
+    return result;
+  }
+
   return {
     async create(input) {
       const dto = parseCreateInventoryItemInput(input);
@@ -466,6 +475,7 @@ export function createInventoryRepository(
           action: 'stock_transaction.opening',
           fields: ['quantity'],
         });
+        await refreshInventoryAlerts(c, deps, ownerId, itemId);
         return (await readItem(c, ownerId, itemId, await ownerToday(c, ownerId, deps)))!;
       });
     },
@@ -535,6 +545,7 @@ export function createInventoryRepository(
           action: 'inventory_item.updated',
           fields,
         });
+        await refreshInventoryAlerts(c, deps, ownerId, current.id);
         return (await readItem(c, ownerId, current.id, today))!;
       });
     },
@@ -645,23 +656,30 @@ export function createInventoryRepository(
           action: 'stock_transaction.restock',
           fields,
         });
+        await refreshInventoryAlerts(c, deps, ownerId, item.id);
         return (await readItemDetail(c, ownerId, item.id, today))!;
       });
     },
 
     async use(input) {
       const dto = parseUseStockInput(input);
-      return db.write(WRITE_TABLES, (c) => recordUse(c, deps, ownerId, dto));
+      return db.write(WRITE_TABLES, (c) =>
+        withAlerts(c, dto.itemId, recordUse(c, deps, ownerId, dto)),
+      );
     },
 
     async dispose(input) {
       const dto = parseDisposeStockInput(input);
-      return db.write(WRITE_TABLES, (c) => recordDispose(c, deps, ownerId, dto));
+      return db.write(WRITE_TABLES, (c) =>
+        withAlerts(c, dto.itemId, recordDispose(c, deps, ownerId, dto)),
+      );
     },
 
     async adjust(input) {
       const dto = parseAdjustStockInput(input);
-      return db.write(WRITE_TABLES, (c) => recordAdjust(c, deps, ownerId, dto));
+      return db.write(WRITE_TABLES, (c) =>
+        withAlerts(c, dto.itemId, recordAdjust(c, deps, ownerId, dto)),
+      );
     },
 
     async activity(query) {
@@ -671,7 +689,9 @@ export function createInventoryRepository(
 
     async reverse(input) {
       const dto = parseReverseStockInput(input);
-      return db.write(WRITE_TABLES, (c) => recordReverse(c, deps, ownerId, dto));
+      return db.write(WRITE_TABLES, (c) =>
+        withAlerts(c, dto.itemId, recordReverse(c, deps, ownerId, dto)),
+      );
     },
   };
 }

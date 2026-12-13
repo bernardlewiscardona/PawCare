@@ -124,3 +124,20 @@ export const voidRecord = (db: Database, recordId: string) =>
       [NOW.toISOString(), recordId],
     ),
   );
+
+export interface AlertRow {
+  item_id: string;
+  batch_id: string | null;
+  type: string;
+  episode_number: number;
+  resolved_at: string | null;
+}
+
+/** Tests only: every stored stock alert (IN-04), oldest first. */
+export const alertRows = (db: Database) =>
+  db.read((c) =>
+    c.all<AlertRow>(
+      `SELECT item_id, batch_id, type, episode_number, resolved_at FROM inventory_alerts
+       ORDER BY rowid`,
+    ),
+  );
