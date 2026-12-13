@@ -79,6 +79,11 @@ in IN-01/IN-02.
   the screens disable submit until the call settles (`IN-03-APP`).
 - Logging a dose Taken (VC-03) never deducts stock; a test proves it writes no stock transaction.
 - The allocation (which batches a use takes from) is a pure rule in `@pawcare/core`.
+- *Found in review:* no data-layer contract sets `prescriptions.inventory_item_id` yet (VC-02 left
+  the link to "the inventory story"; IN-01 added only the same-owner trigger). Until `IN-03-RX`
+  lets `prescriptions.create`/`update` set it (same owner, item not archived, no unit implication,
+  as VC-02 asks), a use with `prescriptionId` is refused as not linked. IN-03 stays out of Done until
+  then, as CLAUDE.md asks for a missing integration.
 
 ## Edge cases → behaviour
 
