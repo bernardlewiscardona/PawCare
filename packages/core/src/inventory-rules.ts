@@ -104,6 +104,7 @@ export function normalizeStockBatchLabel(value: string): string | null | RuleErr
 }
 
 const ZERO_CHANGE_ERROR: RuleError = { error: 'Enter a change other than 0.' };
+const CHANGE_NUMBER_ERROR: RuleError = { error: 'Enter a change as a number, like -2 or +1.5.' };
 
 /**
  * A batch adjustment (IN-03): a quantity by the `toMilli` rule with an optional leading `+` or `-`
@@ -120,10 +121,12 @@ export function toSignedMilli(value: string | number, unit: InventoryUnit): numb
     const signed = text.startsWith('+') || text.startsWith('-');
     const rest = signed ? text.slice(1) : text;
     // One sign only, written next to the number.
-    if (/^[\s+-]/.test(rest)) return NUMBER_ERROR;
+    if (/^[\s+-]/.test(rest)) return CHANGE_NUMBER_ERROR;
     negative = text.startsWith('-');
     milli = toMilli(rest, unit);
   }
+  // The quantity rule's wording fits a quantity field; this one is a signed change.
+  if (milli === NUMBER_ERROR) return CHANGE_NUMBER_ERROR;
   if (isRuleError(milli)) return milli;
   if (milli === 0) return ZERO_CHANGE_ERROR;
   return negative ? -milli : milli;
@@ -137,12 +140,13 @@ export function normalizeStockReason(value: string): string | RuleError {
 /**
  * Which batches a use takes from (IN-03), in thousandths. The caller passes the usable batches in
  * batch order (earliest expiry first, unknown expiry last); each is drained before the next.
- * `null` when together they hold less than `milli`.
+ * `null` when together they hold less than `milli`, or when `milli` isn't more than 0.
  */
 export function allocateUse(
   batches: readonly { id: string; remainingMilli: number }[],
   milli: number,
 ): { batchId: string; milli: number }[] | null {
+  if (milli <= 0) return null;
   const taken: { batchId: string; milli: number }[] = [];
   let left = milli;
   for (const batch of batches) {
