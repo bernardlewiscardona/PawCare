@@ -113,13 +113,17 @@ export {
   overlapWarning,
 } from './appointment-rules.js';
 export {
+  BATCH_EXPIRY_STATUSES,
   DISCRETE_UNITS,
   INVENTORY_CATEGORIES,
   INVENTORY_UNITS,
   MAX_QUANTITY_MILLI,
+  batchExpiryStatus,
   fromMilli,
   isDiscreteUnit,
   normalizeItemName,
+  normalizeStockBatchLabel,
   toMilli,
+  toPositiveMilli,
 } from './inventory-rules.js';
-export type { InventoryCategory, InventoryUnit } from './inventory-rules.js';
+export type { BatchExpiryStatus, InventoryCategory, InventoryUnit } from './inventory-rules.js';
