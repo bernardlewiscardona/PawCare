@@ -84,6 +84,9 @@ Found by the IN-02 spec check; the data layer can't do these, so the screens mus
   after a write. An item screen left open past midnight (owner's zone) would still show a batch as
   Usable and count it in usable quantity. Re-read at the owner's next local midnight, as Care Due
   does with `nextLocalMidnight` (`@pawcare/core`), and when the app returns to the foreground.
+- **Time zone change.** Status and usable quantity depend on `owners.time_zone`, so the inventory
+  screens' `useLiveQuery` should watch `owners` as well as the inventory tables; otherwise a zone
+  change in settings doesn't re-read them.
 - **Double tap.** The phone takes no request IDs, so every `restock` call that commits makes its own
   batch: a second tap adds the stock twice. Disable the submit button from the first tap until the
   call settles, and keep the entered values on error. After the expired-date confirmation, resend
