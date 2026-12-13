@@ -19,6 +19,8 @@ export const NEXT_DOSE = '2026-12-04T12:00:00.000Z';
 /** A visit at 09:00 Manila on 4 Dec, and its reminder 24 hours before (the default lead). */
 export const APPOINTMENT_STARTS = '2026-12-04T01:00:00.000Z';
 export const APPOINTMENT_FIRES = '2026-12-03T01:00:00.000Z';
+/** A supply low from its creation at START (08:00 Manila) reminds at 09:00 that day (RM-02-IN). */
+export const SUPPLY_FIRES = '2026-12-03T01:00:00.000Z';
 
 /** `minutes` after `iso`, as stored. */
 export const plus = (iso: string, minutes: number) =>
@@ -149,6 +151,37 @@ export async function setupInbox() {
     };
   };
 
+  /** The reminder of a supply's open stock alert (any type), planned by the passes so far. */
+  const occurrenceForSupply = (itemId: string) =>
+    data.db.read(
+      async (c) =>
+        (await c.get<OccurrenceRow>(
+          `SELECT o.* FROM reminder_occurrences o
+             JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
+             JOIN inventory_alerts a ON a.owner_id = s.owner_id AND a.id = s.inventory_alert_id
+            WHERE a.item_id = ? AND o.snoozed_from_id IS NULL
+            ORDER BY o.rowid DESC`,
+          [itemId],
+        ))!,
+    );
+
+  /** Heartworm chews, 1 piece against a threshold of 2 (low from creation), planned at START. */
+  const addLowSupply = async (
+    extra: Partial<Parameters<typeof data.inventory.create>[0]> = {},
+  ) => {
+    const item = await data.inventory.create({
+      name: 'Heartworm chews',
+      category: 'MEDICATION',
+      unit: 'PIECE',
+      initialQuantity: 1,
+      lowStockThreshold: 2,
+      petIds: [pet.id],
+      ...extra,
+    });
+    await pass(START);
+    return { item, triggerAt: SUPPLY_FIRES, row: () => occurrenceForSupply(item.id) };
+  };
+
   /** Each `fired…` adds its source and runs a pass a minute after the trigger (or at `at`). */
   const firedCustom = async (options: Parameters<typeof addCustom>[0] & { at?: string } = {}) => {
     const added = await addCustom(options);
@@ -162,6 +195,14 @@ export async function setupInbox() {
   };
   const firedAppointment = async (at = plus(APPOINTMENT_FIRES, 1)) => {
     const added = await addAppointment();
+    await pass(at);
+    return { ...added, occ: await added.row() };
+  };
+  const firedSupply = async (
+    extra: Parameters<typeof addLowSupply>[0] = {},
+    at = plus(SUPPLY_FIRES, 1),
+  ) => {
+    const added = await addLowSupply(extra);
     await pass(at);
     return { ...added, occ: await added.row() };
   };
@@ -228,12 +269,15 @@ export async function setupInbox() {
     sql,
     occurrence,
     occurrenceFor,
+    occurrenceForSupply,
     occurrenceChanges,
     addCustom,
     addVaccine,
     addDose,
     addAppointment,
+    addLowSupply,
     firedCustom,
+    firedSupply,
     firedVaccine,
     firedDose,
     firedAppointment,
