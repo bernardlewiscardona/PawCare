@@ -7,7 +7,7 @@ import { reconcile } from './reconcile';
 import type { SourceAdapter } from './source';
 import { appointmentSource } from './appointment-source';
 import { customSource } from './custom-source';
-import { inventorySource } from './inventory-source';
+import { inventoryAlertKey, inventorySource } from './inventory-source';
 import { prescriptionSource } from './prescription-source';
 import { vaccineSource } from './vaccine-source';
 
@@ -142,8 +142,9 @@ export async function checkSourceIn(
   const unavailable: SourceCheck = { available: false };
   const occ = await c.get<{ occurrence_key: string; source_id: string; kind: string }>(
     `SELECT o.occurrence_key AS occurrence_key,
-            COALESCE(s.care_record_id, s.custom_reminder_id) AS source_id,
+            COALESCE(s.care_record_id, s.custom_reminder_id, s.inventory_alert_id) AS source_id,
             CASE WHEN s.custom_reminder_id IS NOT NULL THEN 'CUSTOM'
+                 WHEN s.inventory_alert_id IS NOT NULL THEN 'INVENTORY'
                  ELSE s.care_record_kind END AS kind
        FROM reminder_occurrences o
        JOIN reminder_schedules s ON s.owner_id = o.owner_id AND s.id = o.schedule_id
@@ -152,7 +153,7 @@ export async function checkSourceIn(
         -- retired once the visit starts, and a tap after that still opens the Planned visit.
         AND (o.state IN ('PENDING', 'AVAILABLE') OR s.care_record_kind = 'APPOINTMENT')
         AND (s.care_record_kind IN ('VACCINE', 'PRESCRIPTION', 'APPOINTMENT')
-             OR s.custom_reminder_id IS NOT NULL)`,
+             OR s.custom_reminder_id IS NOT NULL OR s.inventory_alert_id IS NOT NULL)`,
     [ownerId, occurrenceId],
   );
   if (!occ) return unavailable;
@@ -190,6 +191,20 @@ export async function checkSourceIn(
       petId: row.pet_id,
       customReminderId: occ.source_id,
     };
+  }
+
+  if (occ.kind === 'INVENTORY') {
+    // RM-02-IN: the supply, while it isn't archived. The alert may have resolved since: opening a
+    // supply changes nothing.
+    if (occurrenceKey !== inventoryAlertKey(occ.source_id)) return unavailable;
+    const row = await c.get<{ item_id: string }>(
+      `SELECT i.id AS item_id
+         FROM inventory_alerts a
+         JOIN inventory_items i ON i.owner_id = a.owner_id AND i.id = a.item_id
+        WHERE a.owner_id = ? AND a.id = ? AND i.archived_at IS NULL`,
+      [ownerId, occ.source_id],
+    );
+    return row ? { available: true, kind: 'INVENTORY', itemId: row.item_id } : unavailable;
   }
 
   if (occ.kind === 'APPOINTMENT') {

@@ -476,6 +476,8 @@ export type SourceCheck =
    * start it is in Needs Update, where the outcome is recorded).
    */
   | { available: true; kind: 'APPOINTMENT'; petId: string; appointmentId: string }
+  /** RM-02-IN: open the supply (a household item, no pet); its alert may have resolved. */
+  | { available: true; kind: 'INVENTORY'; itemId: string }
   | { available: false };
 
 /** A row of the Care Due list (VC-04). Never stored: built from vaccine due dates and doses. */
