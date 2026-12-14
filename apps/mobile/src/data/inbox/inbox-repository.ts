@@ -27,30 +27,33 @@ export interface InboxRepository {
    * Opens a reminder (an inbox tap or a notification tap) in one write: a pending row whose
    * trigger has passed is delivered first by the reminder pass, then a delivered item is marked
    * read once. `source` is `reminders.checkSource` for the row; opening never acts on it. Never
-   * throws: an unknown, malformed or another owner's ID, or an archived pet's item, answers
-   * `{ item: null, source: { available: false } }`. A dismissed item is still returned.
+   * throws: an unknown, malformed or another owner's ID, an archived pet's item or an archived
+   * supply's item answers `{ item: null, source: { available: false } }`. A dismissed item is
+   * still returned.
    */
   open(id: string): Promise<InboxOpenResult>;
   /**
    * Schedules one follow-up 15 minutes from now (a new pending item keyed
    * `{rootKey}~snooze:{n}`) and marks the item read. Repeated taps return the same pending
-   * follow-up. Unknown, malformed, another owner's, not delivered or an archived pet's →
-   * `NOT_FOUND`. `CONFLICT` (with the item) when its follow-up already fired or was canceled, a
-   * custom item is done, the source no longer wants it, or its next reminder is due first. A
-   * dismissed item can be snoozed; the follow-up is not dismissed. Never changes care.
+   * follow-up. Unknown, malformed, another owner's, not delivered, or an archived pet's or
+   * supply's → `NOT_FOUND`. `CONFLICT` (with the item) when its follow-up already fired or was
+   * canceled, a custom item is done, the source no longer wants it (a supply item: its stock alert
+   * has resolved, checked against today's date), or its next reminder is due first. A dismissed
+   * item can be snoozed; the follow-up is not dismissed. Never changes care or stock.
    */
   snooze(id: string): Promise<SnoozeResult>;
   /**
    * Marks a delivered custom reminder done, with every delivered row of its snooze chain, and
-   * cancels a pending follow-up. Vaccine and dose items → `CONFLICT` (record care from its own
-   * screen); supply items → `CONFLICT` with `INVENTORY_DONE_MESSAGE`. Already done → the item unchanged. Unknown, malformed, another owner's, not delivered
-   * or an archived pet's → `NOT_FOUND`. Does not re-check the custom reminder; never changes care.
+   * cancels a pending follow-up. Vaccine, dose and visit items → `CONFLICT` (record care from its
+   * own screen); supply items → `CONFLICT` with `INVENTORY_DONE_MESSAGE`. Already done → the item
+   * unchanged. Unknown, malformed, another owner's, not delivered, or an archived pet's or
+   * supply's → `NOT_FOUND`. Does not re-check the custom reminder; never changes care or stock.
    */
   markDone(id: string): Promise<InboxItem>;
   /**
    * Hides a delivered reminder of any kind from the inbox (and marks it read); the row is kept.
    * Already dismissed → no change. A pending follow-up is left alone. Same `NOT_FOUND` rules as
-   * `markDone`. Never changes care.
+   * `markDone`. Never changes care or stock.
    */
   dismiss(id: string): Promise<void>;
 }
