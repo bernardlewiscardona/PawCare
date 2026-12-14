@@ -5,6 +5,7 @@ import type { DataDeps } from '../deps';
 import { conflict, notFound } from '../errors';
 import { UUID, badCursor, parsePageQuery } from '../paging';
 import { followUpKey, rootKey } from '../reminders/keys';
+import { refreshInventoryAlerts } from '../inventory/alerts';
 import { isDelayed, reconcile, sourceContext } from '../reminders/reconcile';
 import { DEFAULT_ADAPTERS, checkSourceIn } from '../reminders/reminders-repository';
 import type { SourceAdapter } from '../reminders/source';
@@ -66,6 +67,8 @@ const SNOOZE_MS = 15 * 60 * 1000;
 
 /** Writes that only touch the inbox's own flags. */
 const INBOX_TABLES: readonly TableName[] = ['reminder_occurrences', 'change_log'];
+/** A snooze may first bring a supply's stock alerts up to date (RM-02-IN). */
+const SNOOZE_TABLES: readonly TableName[] = [...INBOX_TABLES, 'inventory_alerts'];
 /** An `open` that first runs the reminder pass also declares the pass's tables. */
 const PASS_TABLES: readonly TableName[] = [
   'reminder_schedules',
@@ -341,8 +344,8 @@ export function createInboxRepository(
       const triggerAt = new Date(nowDate.getTime() + SNOOZE_MS).toISOString();
 
       // One write: every refusal throws inside it, so a refused snooze commits nothing.
-      return db.write(INBOX_TABLES, async (c) => {
-        // 1. Only a delivered item of a pet that isn't archived (dismissed or not).
+      return db.write(SNOOZE_TABLES, async (c) => {
+        // 1. Only a delivered item the inbox shows (dismissed or not).
         const item = await readOpenable(c, ownerId, id);
         if (!item) throw notFound();
 
@@ -388,7 +391,17 @@ export function createInboxRepository(
           }
         }
 
-        // 4. The source must still want the chain's root, as the reminder pass would see it.
+        // 4. The source must still want the chain's root, as the reminder pass would see it. A
+        // supply's alerts follow the date too, so bring them up to date first (RM-02-IN): just
+        // after midnight an expiring alert may have stopped holding before any pass ran.
+        if (item.stockAlert !== null) {
+          await refreshInventoryAlerts(
+            c,
+            { ...deps, now: () => nowDate },
+            ownerId,
+            item.stockAlert.itemId,
+          );
+        }
         const root = rootKey(row.occurrence_key);
         const ctx = await sourceContext(c, ownerId, nowDate);
         const adapter = adapters.find((a) => a.kind === item.kind);

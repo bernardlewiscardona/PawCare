@@ -88,6 +88,19 @@ describe('inbox: supply reminders (RM-02-IN)', () => {
     expect(e.message).toBe('This reminder is no longer available.');
   });
 
+  it('refuses a snooze once the date has resolved the alert, before any pass', async () => {
+    const t = await setupInbox();
+    const item = await t.inventory.create({ name: 'Wet food', category: 'FOOD', unit: 'GRAM' });
+    await t.inventory.restock({ itemId: item.id, quantity: 400, expiresOn: '2026-12-03' });
+    await t.pass(START);
+    await t.pass(plus(SUPPLY_FIRES, 1));
+    const occ = await t.occurrenceForSupply(item.id);
+    // 00:10 on 4 Dec in Manila: the batch has expired, so its expiring alert no longer holds.
+    const e = await rejection(t.inboxAt('2026-12-03T16:10:00.000Z').snooze(occ.id));
+    expect(e.code).toBe(ErrorCode.CONFLICT);
+    expect(e.message).toBe('This reminder is no longer available.');
+  });
+
   it('cancels a pending follow-up once the alert resolves', async () => {
     const t = await setupInbox();
     const { item, occ } = await t.firedSupply();
