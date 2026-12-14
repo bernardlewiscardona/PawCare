@@ -210,10 +210,20 @@ describe('reminder pass: stock alert reminders (RM-02-IN)', () => {
   it("ignores another owner's alerts", async () => {
     const data = await setupInventory();
     const other = await addOtherOwnerItem(data.db);
-    await data.db.write(['inventory_items'], (c) =>
-      c.run('UPDATE inventory_items SET low_stock_threshold_milli = 10000 WHERE id = ?', [
-        other.itemId,
-      ]),
+    // Their open alert, written directly: this owner's pass never refreshes their supplies.
+    await data.db.write(['inventory_alerts'], (c) =>
+      c.run(
+        `INSERT INTO inventory_alerts (id, owner_id, item_id, type, episode_number, opened_at,
+           created_at, updated_at) VALUES (?, ?, ?, 'LOW_STOCK', 1, ?, ?, ?)`,
+        [
+          crypto.randomUUID(),
+          other.ownerId,
+          other.itemId,
+          NOW.toISOString(),
+          NOW.toISOString(),
+          NOW.toISOString(),
+        ],
+      ),
     );
     const mine = await lowSupply(data);
     await passAt(data, NOW.toISOString());
