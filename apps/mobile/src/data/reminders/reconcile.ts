@@ -368,7 +368,9 @@ async function retireObsolete(
 /**
  * RM-02-IN: a stock alert's pending reminder whose alert resolved (or whose supply was archived)
  * is canceled while its trigger is still ahead. A passed one (the OS may have shown it) is left to
- * step 5, as for custom reminders. Never suppressed: a supply has no restore.
+ * step 5, as for custom reminders. For an archived supply that delivers a row the inbox hides
+ * (it shows no archived supply's items), so nothing reaches the owner. Never suppressed: a supply
+ * has no restore.
  */
 async function retireInventory(p: Pass, wanted: ReadonlySet<string>): Promise<void> {
   const rows = await p.c.all<{ id: string; occurrence_key: string; source_id: string }>(
