@@ -977,6 +977,11 @@ export interface LinkedPrescription {
   medicationName: string;
 }
 
+/** IN-03-APP: options for `inventory.get`. */
+export interface InventoryGetOptions {
+  /** Also return the batches at 0 (for Adjust); otherwise only batches with stock left. */
+  includeEmptyBatches?: boolean;
+}
 /** An item with its batches: earliest expiry first, unknown last, then created, then ID. */
 export interface InventoryItemDetail extends InventoryItem {
   batches: StockBatch[];

@@ -29,6 +29,7 @@ import type {
   InventoryCategory,
   InventoryItem,
   InventoryItemDetail,
+  InventoryGetOptions,
   InventoryListQuery,
   InventoryPage,
   InventoryPetLink,
@@ -99,9 +100,10 @@ export interface InventoryRepository {
   /**
    * The item with its batches that have stock left, each with its expiry status for the owner's
    * local date (IN-02), and the prescriptions linked to it that `use` accepts (IN-03-RX). Unknown,
-   * malformed or another owner's → `NOT_FOUND`.
+   * malformed or another owner's → `NOT_FOUND`. IN-03-APP: `includeEmptyBatches` also returns the
+   * batches at 0, in the same order, so Adjust can correct them.
    */
-  get(id: string): Promise<InventoryItemDetail>;
+  get(id: string, options?: InventoryGetOptions): Promise<InventoryItemDetail>;
   /**
    * Changes the name, category and pet links (`petIds` replaces the set), and (IN-04) the
    * low-stock threshold (`null` clears it) and the expiry lead; each changed field bumps `version`
@@ -292,6 +294,7 @@ export async function readItemDetail(
   ownerId: string,
   id: string,
   today: string,
+  { includeEmptyBatches = false }: InventoryGetOptions = {},
 ): Promise<InventoryItemDetail | undefined> {
   const item = await readItem(c, ownerId, id, today);
   if (!item) return undefined;
@@ -302,9 +305,9 @@ export async function readItemDetail(
     remaining_milli: number;
   }>(
     `SELECT id, batch_label, expires_on, remaining_milli FROM stock_batches
-     WHERE owner_id = ? AND item_id = ? AND remaining_milli > 0
+     WHERE owner_id = ? AND item_id = ? AND (remaining_milli > 0 OR ?)
      ORDER BY expires_on IS NULL, expires_on, created_at, id`,
-    [ownerId, item.id],
+    [ownerId, item.id, includeEmptyBatches ? 1 : 0],
   );
   // IN-03-RX: the linked prescriptions `use` accepts (see readPrescription in stock-movements.ts).
   const prescriptions = await c.all<{
@@ -330,7 +333,8 @@ export async function readItemDetail(
       expiresOn: row.expires_on,
       remainingQuantity: fromMilli(row.remaining_milli),
       status: batchExpiryStatus(row.expires_on, today),
-      expiresSoon: batchExpiresSoon(row.expires_on, today, item.expiryLeadDays),
+      expiresSoon:
+        row.remaining_milli > 0 && batchExpiresSoon(row.expires_on, today, item.expiryLeadDays),
     })),
     prescriptions: prescriptions.map((row) => ({
       id: row.id,
@@ -510,9 +514,9 @@ export function createInventoryRepository(
       });
     },
 
-    async get(id) {
+    async get(id, options) {
       const item = await db.read(async (c) =>
-        readItemDetail(c, ownerId, id, await ownerToday(c, ownerId, deps)),
+        readItemDetail(c, ownerId, id, await ownerToday(c, ownerId, deps), options),
       );
       if (!item) throw notFound();
       return item;
