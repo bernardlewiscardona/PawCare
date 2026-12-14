@@ -940,6 +940,11 @@ export interface InventoryItem {
   lowStock: boolean;
   /** IN-04: when the supply was archived; an archived supply is read-only history. */
   archivedAt: string | null;
+  /**
+   * IN-04-APP: some batch with stock left is expiring soon (`StockBatch.expiresSoon`), for the
+   * list's Expiring badge. Always false on an archived supply. Derived when read.
+   */
+  expiresSoon: boolean;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -972,6 +977,11 @@ export interface LinkedPrescription {
   medicationName: string;
 }
 
+/** IN-03-APP: options for `inventory.get`. */
+export interface InventoryGetOptions {
+  /** Also return the batches at 0 (for Adjust); otherwise only batches with stock left. */
+  includeEmptyBatches?: boolean;
+}
 /** An item with its batches: earliest expiry first, unknown last, then created, then ID. */
 export interface InventoryItemDetail extends InventoryItem {
   batches: StockBatch[];

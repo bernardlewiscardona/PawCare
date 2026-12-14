@@ -36,7 +36,7 @@ const ROUTES = Object.fromEntries(
 ROUTES['(tabs)'] = '';
 
 const FORMS =
-  /<(ModalHeader|PetForm|MedicalForm|PrescriptionForm|ReminderForm|VaccineForm|VisitForm)\b/;
+  /<(ModalHeader|PetForm|MedicalForm|PrescriptionForm|ReminderForm|VaccineForm|VisitForm|SupplyForm)\b/;
 const opts = { reduceMotion: false, topInset: 50 };
 
 describe('SCREEN_TRANSITIONS', () => {
@@ -79,7 +79,7 @@ describe('screenTransition', () => {
       'vaccines/[id]/index',
       'prescriptions/[id]/index',
       'records/[id]/index',
-      'supplies/[id]',
+      'supplies/[id]/index',
       'turn-on-reminders',
     ];
     for (const page of replacedByForms) {

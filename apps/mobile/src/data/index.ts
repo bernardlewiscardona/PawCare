@@ -82,6 +82,7 @@ export type {
   InventoryPetLink,
   InventoryItem,
   InventoryItemDetail,
+  InventoryGetOptions,
   LinkedPrescription,
   RestockInput,
   UseStockInput,

@@ -9,16 +9,9 @@ import { Textarea } from '@/components/ui/field';
 import { BottomSheet } from '@/components/ui/overlay';
 import { DatePicker, TimePicker } from '@/components/ui/pickers';
 import { ListItem, SelectRow } from '@/components/ui/rows';
-import { Stepper } from '@/components/ui/stepper';
 import { doseBadge } from '@/lib/care-status';
-import { consumptionOrder, petKind, supplyStats, type DoseOccurrence } from '@/lib/derive';
-import {
-  formatAge,
-  formatDayMonthShort,
-  formatNumber,
-  formatTime12h,
-  unitLabel,
-} from '@/lib/format';
+import { petKind, type DoseOccurrence } from '@/lib/derive';
+import { formatAge, formatDayMonthShort, formatTime12h } from '@/lib/format';
 import { notePetSwitch } from '@/lib/motion';
 import { useActivePets, useSelectedPet, useStore } from '@/lib/store';
 import { color as palette, radius, space } from '@/theme/tokens';
@@ -119,6 +112,7 @@ export function DateSheet({
   maxDate,
   marked,
   caption,
+  today: todayOverride,
 }: {
   visible: boolean;
   title: string;
@@ -129,8 +123,11 @@ export function DateSheet({
   maxDate?: string;
   marked?: string[];
   caption?: string;
+  /** Today's date for screens on the phone database (the owner's zone), not the demo clock. */
+  today?: string;
 }) {
-  const { today } = useStore();
+  const { today: demoToday } = useStore();
+  const today = todayOverride ?? demoToday;
   const [draft, setDraft] = useState(value);
   const [shownFor, setShownFor] = useState(visible);
   if (visible !== shownFor) {
@@ -243,8 +240,9 @@ function whenLabel(date: string, time: string, today: string) {
 }
 
 /**
- * Dose sheet (Figma: Dose sheet — Due/Overdue, Record stock use). Taken/Skipped is logged once;
- * stock changes only through the explicit second step (VC-03, shared requirement 8).
+ * Dose sheet (Figma: Dose sheet — Due/Overdue). Taken/Skipped is logged once. Its "Record stock
+ * use" step is hidden until prescriptions move to the phone database (VC-02-APP / IN-03-RX-APP):
+ * supplies already live there, and a demo prescription's supply link can't reach them.
  */
 export function DoseSheet({
   occurrence,
@@ -256,8 +254,6 @@ export function DoseSheet({
   const { state, today, now, actions } = useStore();
   const toast = useToast();
   const [note, setNote] = useState('');
-  const [step, setStep] = useState<'log' | 'stock'>('log');
-  const [qty, setQty] = useState(1);
   const [key, setKey] = useState<string | null>(null);
   const occKey = occurrence
     ? `${occurrence.prescriptionId}-${occurrence.date}-${occurrence.time}`
@@ -265,17 +261,12 @@ export function DoseSheet({
   if (occKey !== key) {
     setKey(occKey);
     setNote(occurrence?.log?.note ?? '');
-    setStep('log');
-    setQty(1);
   }
 
   const rx = occurrence
     ? state.prescriptions.find((r) => r.id === occurrence.prescriptionId)
     : undefined;
   const pet = rx ? state.pets.find((p) => p.id === rx.petId) : undefined;
-  const supply = rx?.supplyId
-    ? state.supplies.find((s) => s.id === rx.supplyId && !s.archivedOn)
-    : undefined;
   if (!occurrence || !rx)
     return (
       <BottomSheet visible={false} title="" onClose={onClose}>
@@ -299,56 +290,9 @@ export function DoseSheet({
 
   const log = (status: 'taken' | 'skipped') => {
     actions.logDose(rx.id, occurrence.date, occurrence.time, status, note.trim());
-    if (status === 'taken' && supply) setStep('stock');
-    else {
-      toast.show(status === 'taken' ? 'Dose logged as taken' : 'Dose logged as skipped');
-      onClose();
-    }
+    toast.show(status === 'taken' ? 'Dose logged as taken' : 'Dose logged as skipped');
+    onClose();
   };
-
-  if (step === 'stock' && supply) {
-    const stats = supplyStats(supply, today);
-    const batch = consumptionOrder(supply.batches, today)[0];
-    const unit = unitLabel(supply.unit, qty);
-    return (
-      <BottomSheet visible title="Dose logged" onClose={onClose}>
-        <Banner tone="success" body={`Taken at ${formatTime12h(now.time)}.`} />
-        <AppText variant="bodyM" color={palette.text.secondary}>
-          Record stock use too? Supplies only change when you say so.
-        </AppText>
-        <ListItem
-          title={supply.name}
-          subtitle={`${formatNumber(stats.usable)} ${unitLabel(supply.unit, stats.usable)} usable · linked supply`}
-          illustration={supply.illustration}
-        />
-        <View style={styles.qtyRow}>
-          <AppText variant="label" style={styles.grow}>
-            Quantity used
-          </AppText>
-          <Stepper
-            value={qty}
-            onChange={setQty}
-            unit={unit}
-            min={1}
-            max={Math.max(1, Math.floor(stats.usable))}
-            label="Quantity used"
-          />
-        </View>
-        <Button
-          label={`Record ${qty} ${unit} used`}
-          block
-          disabled={!batch || qty > stats.usable}
-          onPress={() => {
-            if (!batch) return;
-            actions.consume(supply.id, batch.id, qty, `${pet?.name ?? ''} · ${rx.medication}`);
-            toast.show(`${qty} ${unit} recorded as used`);
-            onClose();
-          }}
-        />
-        <Button label="Not now" variant="ghost" block onPress={onClose} />
-      </BottomSheet>
-    );
-  }
 
   return (
     <BottomSheet visible title={rx.medication} onClose={onClose}>
@@ -385,7 +329,7 @@ export function DoseSheet({
         <Button label="Taken" icon="check" style={styles.grow} onPress={() => log('taken')} />
       </ButtonRow>
       <AppText variant="caption" color={palette.text.secondary}>
-        Logging Taken doesn’t change your supplies. You can record stock use next.
+        Logging Taken doesn’t change your supplies.
       </AppText>
     </BottomSheet>
   );
@@ -397,7 +341,6 @@ function toMin(t: string) {
 
 const styles = StyleSheet.create({
   grow: { flex: 1, gap: space[1] },
-  qtyRow: { flexDirection: 'row', alignItems: 'center', gap: space[3] },
   doseCard: {
     flexDirection: 'row',
     alignItems: 'center',
