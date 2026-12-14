@@ -11,6 +11,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import type { InventoryUnit } from '@/data';
 import { CATEGORY_OPTIONS, UNIT_OPTIONS, isWholeUnit, unitText } from '@/lib/supplies/labels';
 import type { SupplyFormState } from '@/lib/supplies/supply-form';
+import { useSubmit } from '@/lib/supplies/use-submit';
 import { color as palette, space } from '@/theme/tokens';
 
 const LEADS = [
@@ -44,26 +45,24 @@ export function SupplyForm({
   const [form, setForm] = useState(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [banner, setBanner] = useState<string | undefined>();
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, submit, release } = useSubmit();
   const [unitPicker, setUnitPicker] = useState(false);
   const guard = useDiscardGuard(form, 'item');
   const set = (patch: Partial<SupplyFormState>) => setForm((f) => ({ ...f, ...patch }));
   const unitLocked = mode === 'edit';
 
   const save = async () => {
-    if (saving) return;
-    setSaving(true);
-    try {
-      const outcome = await onSave(form);
-      if (outcome.kind === 'saved') {
-        guard.leave(outcome.leave);
-        return;
-      }
-      setErrors(outcome.fields ?? {});
-      setBanner(outcome.banner);
-    } finally {
-      setSaving(false);
+    // Saved: the gate stays shut while the screen leaves, so a second tap can't save twice.
+    const ran = await submit(() => onSave(form));
+    if (ran === null) return;
+    const outcome = ran.value;
+    if (outcome.kind === 'saved') {
+      guard.leave(outcome.leave);
+      return;
     }
+    release();
+    setErrors(outcome.fields ?? {});
+    setBanner(outcome.banner);
   };
 
   const shownPets = pets.filter((p) => !p.archived || form.petIds.includes(p.id));

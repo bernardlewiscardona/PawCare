@@ -242,7 +242,7 @@ function whenLabel(date: string, time: string, today: string) {
 /**
  * Dose sheet (Figma: Dose sheet — Due/Overdue). Taken/Skipped is logged once. Its "Record stock
  * use" step is hidden until prescriptions move to the phone database (VC-02-APP / IN-03-RX-APP):
- * supplies already have, and a demo prescription's supply link can't reach them.
+ * supplies already live there, and a demo prescription's supply link can't reach them.
  */
 export function DoseSheet({
   occurrence,
@@ -329,7 +329,7 @@ export function DoseSheet({
         <Button label="Taken" icon="check" style={styles.grow} onPress={() => log('taken')} />
       </ButtonRow>
       <AppText variant="caption" color={palette.text.secondary}>
-        Logging Taken doesn’t change your supplies. You can record stock use next.
+        Logging Taken doesn’t change your supplies.
       </AppText>
     </BottomSheet>
   );

@@ -26,6 +26,7 @@ import { activityRow } from '@/lib/supplies/activity';
 import { batchExpiryText, batchStatus } from '@/lib/supplies/status';
 import { batchName, isWholeUnit, quantityText, unitText } from '@/lib/supplies/labels';
 import { toScreenError } from '@/lib/supplies/screen-error';
+import { useSubmit } from '@/lib/supplies/use-submit';
 import { INVENTORY_TABLES } from '@/lib/supplies/tables';
 import { color as palette, radius, space } from '@/theme/tokens';
 
@@ -100,7 +101,7 @@ export function RestockSheet({
   const [label, setLabel] = useState('');
   const [expiresOn, setExpiresOn] = useState<string | undefined>();
   const [picker, setPicker] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, submit: gated } = useSubmit(visible);
   const [error, setError] = useState<SheetError>(NO_ERROR);
   // The data layer refused the date as passed (the day may have turned since the sheet opened).
   const [mustConfirm, setMustConfirm] = useState(false);
@@ -116,18 +117,19 @@ export function RestockSheet({
   };
 
   const submit = async () => {
-    if (saving || qty.trim() === '') return;
-    setSaving(true);
+    if (qty.trim() === '') return;
     try {
-      await data.inventory.restock({
-        itemId: item.id,
-        quantity: qty.trim(),
-        batchLabel: label.trim() === '' ? null : label.trim(),
-        expiresOn: expiresOn ?? null,
-        confirmExpired: expired,
+      await gated(async () => {
+        await data.inventory.restock({
+          itemId: item.id,
+          quantity: qty.trim(),
+          batchLabel: label.trim() === '' ? null : label.trim(),
+          expiresOn: expiresOn ?? null,
+          confirmExpired: expired,
+        });
+        toast.show(`${typedQuantityText(qty.trim(), item)} added`);
+        close();
       });
-      toast.show(`${typedQuantityText(qty.trim(), item)} added`);
-      close();
     } catch (e) {
       const shown = sheetError(e);
       if (shown.fields.expiresOn === EXPIRED_RESTOCK_MESSAGE && !expired) {
@@ -135,8 +137,6 @@ export function RestockSheet({
         delete shown.fields.expiresOn;
       }
       setError(shown);
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -221,7 +221,7 @@ export function ArchiveSheet({
 }) {
   const data = useData();
   const toast = useToast();
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, submit: gated } = useSubmit(visible);
   const [message, setMessage] = useState<string | undefined>();
 
   const close = () => {
@@ -249,17 +249,15 @@ export function ArchiveSheet({
   }
 
   const archive = async () => {
-    if (saving) return;
-    setSaving(true);
     try {
-      await data.inventory.archive({ id: item.id, version: item.version });
-      toast.show('Item archived');
-      close();
+      await gated(async () => {
+        await data.inventory.archive({ id: item.id, version: item.version });
+        toast.show('Item archived');
+        close();
+      });
     } catch (e) {
       const shown = sheetError(e);
       setMessage(shown.message ?? shown.fields.id ?? Object.values(shown.fields)[0]);
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -305,7 +303,7 @@ export function UseSheet({
   const [batchId, setBatchId] = useState<string | undefined>();
   const [petId, setPetId] = useState<string | undefined>();
   const [prescriptionId, setPrescriptionId] = useState<string | undefined>();
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, submit: gated } = useSubmit(visible);
   const [error, setError] = useState<SheetError>(NO_ERROR);
   const usable = item.batches.filter((b) => b.status !== 'EXPIRED' && b.remainingQuantity > 0);
   const pets = item.pets.filter((p) => !p.archived);
@@ -322,21 +320,20 @@ export function UseSheet({
   };
 
   const submit = async () => {
-    if (saving || quantity === '') return;
-    setSaving(true);
+    if (quantity === '') return;
     try {
-      await data.inventory.use({
-        itemId: item.id,
-        quantity,
-        ...(batchId ? { batchId } : {}),
-        ...(prescriptionId ? { prescriptionId } : petId ? { petId } : {}),
+      await gated(async () => {
+        await data.inventory.use({
+          itemId: item.id,
+          quantity,
+          ...(batchId ? { batchId } : {}),
+          ...(prescriptionId ? { prescriptionId } : petId ? { petId } : {}),
+        });
+        toast.show(`${typedQuantityText(quantity, item)} recorded as used`);
+        close();
       });
-      toast.show(`${typedQuantityText(quantity, item)} recorded as used`);
-      close();
     } catch (e) {
       setError(sheetError(e));
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -467,7 +464,7 @@ export function DisposeAdjustSheet({
   const [count, setCount] = useState(1);
   const [typed, setTyped] = useState('');
   const [reason, setReason] = useState('');
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, submit: gated } = useSubmit(visible);
   const [error, setError] = useState<SheetError>(NO_ERROR);
   const fallback =
     mode === 'dispose'
@@ -490,31 +487,30 @@ export function DisposeAdjustSheet({
   };
 
   const submit = async () => {
-    if (saving || !ready || batch === undefined) return;
-    setSaving(true);
+    if (!ready || batch === undefined) return;
     try {
-      if (mode === 'dispose') {
-        await data.inventory.dispose({
-          itemId: item.id,
-          batchId: batch.id,
-          quantity: amount,
-          reason: reason.trim(),
-        });
-        toast.show(`${typedQuantityText(amount, item)} disposed`);
-      } else {
-        await data.inventory.adjust({
-          itemId: item.id,
-          batchId: batch.id,
-          change: amount,
-          reason: reason.trim(),
-        });
-        toast.show('Adjustment saved');
-      }
-      close();
+      await gated(async () => {
+        if (mode === 'dispose') {
+          await data.inventory.dispose({
+            itemId: item.id,
+            batchId: batch.id,
+            quantity: amount,
+            reason: reason.trim(),
+          });
+          toast.show(`${typedQuantityText(amount, item)} disposed`);
+        } else {
+          await data.inventory.adjust({
+            itemId: item.id,
+            batchId: batch.id,
+            change: amount,
+            reason: reason.trim(),
+          });
+          toast.show('Adjustment saved');
+        }
+        close();
+      });
     } catch (e) {
       setError(sheetError(e));
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -633,7 +629,7 @@ export function ReverseSheet({
 }) {
   const data = useData();
   const toast = useToast();
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, submit: gated } = useSubmit(visible);
   const [message, setMessage] = useState<string | undefined>();
   if (entry === null) return null;
   const row = activityRow(entry, item.unit, zone);
@@ -645,17 +641,15 @@ export function ReverseSheet({
   };
 
   const reverse = async () => {
-    if (saving) return;
-    setSaving(true);
     try {
-      await data.inventory.reverse({ itemId: item.id, transactionId: entry.id });
-      toast.show('Entry reversed');
-      close();
+      await gated(async () => {
+        await data.inventory.reverse({ itemId: item.id, transactionId: entry.id });
+        toast.show('Entry reversed');
+        close();
+      });
     } catch (e) {
       const shown = sheetError(e);
       setMessage(shown.message ?? Object.values(shown.fields)[0]);
-    } finally {
-      setSaving(false);
     }
   };
 
