@@ -940,6 +940,11 @@ export interface InventoryItem {
   lowStock: boolean;
   /** IN-04: when the supply was archived; an archived supply is read-only history. */
   archivedAt: string | null;
+  /**
+   * IN-04-APP: some batch with stock left is expiring soon (`StockBatch.expiresSoon`), for the
+   * list's Expiring badge. Always false on an archived supply. Derived when read.
+   */
+  expiresSoon: boolean;
   version: number;
   createdAt: string;
   updatedAt: string;

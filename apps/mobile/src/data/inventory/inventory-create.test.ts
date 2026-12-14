@@ -50,6 +50,7 @@ describe('inventory: create', () => {
       lowStockThreshold: null,
       expiryLeadDays: 7,
       lowStock: false,
+      expiresSoon: false,
       archivedAt: null,
       version: 1,
       createdAt: NOW.toISOString(),
