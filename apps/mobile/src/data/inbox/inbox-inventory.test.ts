@@ -73,6 +73,16 @@ describe('inbox: supply reminders (RM-02-IN)', () => {
     ]);
   });
 
+  it('still opens the supply after the alert resolved', async () => {
+    const t = await setupInbox();
+    const { item, occ } = await t.firedSupply();
+    await t.inventory.restock({ itemId: item.id, quantity: 5 });
+    await t.pass(plus(SUPPLY_FIRES, 1));
+    const opened = await t.inboxAt(LATER).open(occ.id);
+    expect(opened.item).toMatchObject({ id: occ.id });
+    expect(opened.source).toEqual({ available: true, kind: 'INVENTORY', itemId: item.id });
+  });
+
   it('snoozes while the alert is open', async () => {
     const t = await setupInbox();
     const { occ } = await t.firedSupply();

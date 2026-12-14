@@ -96,6 +96,58 @@ describe('reminder pass: stock alert reminders (RM-02-IN)', () => {
     expect(await supplyReminders(data.db)).toMatchObject([{ state: 'CANCELED' }]);
   });
 
+  it('cancels the reminder when emptying the batch resolves its alert first', async () => {
+    const data = await setupInventory();
+    const item = await data.inventory.create({ name: 'Kibble', category: 'FOOD', unit: 'GRAM' });
+    const restocked = await data.inventory.restock({
+      itemId: item.id,
+      quantity: 100,
+      expiresOn: '2026-12-15',
+    });
+    const batch = restocked.batches.find((b) => b.expiresOn === '2026-12-15')!;
+    await passAt(data, NOW.toISOString());
+    await data.inventory.dispose({
+      itemId: item.id,
+      batchId: batch.id,
+      quantity: 100,
+      reason: 'Spoiled',
+    });
+    await passAt(data, '2026-12-11T02:01:00Z');
+    expect(await supplyReminders(data.db)).toMatchObject([
+      { alert_type: 'EXPIRING', state: 'CANCELED' },
+    ]);
+  });
+
+  it('swaps a pending expiring reminder for the expired one at midnight', async () => {
+    const data = await setupInventory();
+    const item = await data.inventory.create({ name: 'Kibble', category: 'FOOD', unit: 'GRAM' });
+    await data.inventory.restock({ itemId: item.id, quantity: 1, expiresOn: '2026-12-11' });
+    await passAt(data, NOW.toISOString());
+    // 00:30 on 12 Dec in Manila: the batch expired at midnight.
+    await passAt(data, '2026-12-11T16:30:00Z');
+    expect(await supplyReminders(data.db)).toMatchObject([
+      { alert_type: 'EXPIRING', state: 'CANCELED' },
+      { alert_type: 'EXPIRED', trigger_at_utc: NEXT_MORNING, state: 'PENDING' },
+    ]);
+  });
+
+  it('shifts a delivery time skipped by a clock change to the next valid time', async () => {
+    // 12:00 on 13 Mar 2027 in New York; clocks jump from 02:00 to 03:00 on 14 Mar.
+    const data = await openReadyTestData({ now: new Date('2027-03-13T17:00:00Z') });
+    const { version } = await data.owner.get();
+    await data.owner.update({ version, timeZone: 'America/New_York' });
+    const prefs = await data.reminderPreferences.get();
+    await data.reminderPreferences.update({
+      version: prefs.version,
+      dateOnlyDeliveryTime: '02:30',
+    });
+    await lowSupply(data);
+    await data.reminders.reconcile();
+    expect(await supplyReminders(data.db)).toMatchObject([
+      { trigger_at_utc: '2027-03-14T07:00:00.000Z', state: 'PENDING' },
+    ]);
+  });
+
   it('cancels the reminder when the supply is archived', async () => {
     const data = await setupInventory();
     const item = await lowSupply(data, { initialQuantity: 0 });
