@@ -119,6 +119,7 @@ export function DateSheet({
   maxDate,
   marked,
   caption,
+  today: todayOverride,
 }: {
   visible: boolean;
   title: string;
@@ -129,8 +130,11 @@ export function DateSheet({
   maxDate?: string;
   marked?: string[];
   caption?: string;
+  /** Today's date for screens on the phone database (the owner's zone), not the demo clock. */
+  today?: string;
 }) {
-  const { today } = useStore();
+  const { today: demoToday } = useStore();
+  const today = todayOverride ?? demoToday;
   const [draft, setDraft] = useState(value);
   const [shownFor, setShownFor] = useState(visible);
   if (visible !== shownFor) {
