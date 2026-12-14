@@ -4,7 +4,14 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { RecordHero } from '@/components/care-cards';
 import { NotFound } from '@/components/not-found';
-import { ArchiveSheet, RestockSheet, SupplyMenuSheet } from '@/components/supply-sheets';
+import {
+  ArchiveSheet,
+  DisposeAdjustSheet,
+  RestockSheet,
+  ReverseSheet,
+  SupplyMenuSheet,
+  UseSheet,
+} from '@/components/supply-sheets';
 import { StatusBadge, TypeTag } from '@/components/ui/badges';
 import { Button } from '@/components/ui/button';
 import { Banner, Skeleton, useToast } from '@/components/ui/feedback';
@@ -281,6 +288,22 @@ export default function SupplyDetailScreen() {
       {!archived ? (
         <>
           <RestockSheet visible={sheet === 'restock'} item={item} today={today} onClose={close} />
+          <UseSheet visible={sheet === 'use'} item={item} onClose={close} />
+          <DisposeAdjustSheet
+            visible={sheet === 'dispose' || sheet === 'adjust'}
+            item={item}
+            mode={sheet === 'adjust' ? 'adjust' : 'dispose'}
+            onModeChange={setSheet}
+            onClose={close}
+          />
+          <ReverseSheet
+            visible={sheet === 'reverse'}
+            item={item}
+            entry={entry}
+            zone={zone}
+            onAdjustInstead={() => setSheet('adjust')}
+            onClose={close}
+          />
           <ArchiveSheet
             visible={sheet === 'archive'}
             item={item}

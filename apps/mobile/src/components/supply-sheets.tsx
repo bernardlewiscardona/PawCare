@@ -1,22 +1,33 @@
 import { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { DateSheet } from '@/components/sheets';
 import { AppText } from '@/components/ui/app-text';
 import { Button } from '@/components/ui/button';
 import { Banner, useToast } from '@/components/ui/feedback';
-import { Field } from '@/components/ui/field';
+import { Field, FieldGroup, Textarea } from '@/components/ui/field';
 import { BottomSheet } from '@/components/ui/overlay';
-import { ListItem } from '@/components/ui/rows';
-import { FieldRow, half } from '@/components/ui/screen';
+import { PetPill } from '@/components/ui/pill';
+import { Card, LedgerRow, ListItem, SelectRow } from '@/components/ui/rows';
+import { FieldRow, WrapRow, half } from '@/components/ui/screen';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { Stepper } from '@/components/ui/stepper';
 import {
   EXPIRED_RESTOCK_MESSAGE,
+  REVERSAL_BLOCKED_MESSAGE,
   useData,
+  useLiveQuery,
   type InventoryItem,
   type InventoryItemDetail,
+  type StockActivityEntry,
+  type StockBatch,
 } from '@/data';
 import { formatDate } from '@/lib/format';
-import { isWholeUnit, quantityText, unitText } from '@/lib/supplies/labels';
+import { activityRow } from '@/lib/supplies/activity';
+import { batchExpiryText, batchStatus } from '@/lib/supplies/status';
+import { batchName, isWholeUnit, quantityText, unitText } from '@/lib/supplies/labels';
 import { toScreenError } from '@/lib/supplies/screen-error';
-import { color as palette } from '@/theme/tokens';
+import { INVENTORY_TABLES } from '@/lib/supplies/tables';
+import { color as palette, radius, space } from '@/theme/tokens';
 
 /** What a sheet shows after a refused write: field errors, or one message. */
 export type SheetError = { fields: Record<string, string>; message?: string };
@@ -272,3 +283,439 @@ export function ArchiveSheet({
     </BottomSheet>
   );
 }
+
+/**
+ * Figma: Use. IN-03-APP: from one usable batch, or earliest expiry first by default; never from
+ * expired stock. A prescription carries its own pet, so it is sent without one.
+ */
+export function UseSheet({
+  visible,
+  item,
+  onClose,
+}: {
+  visible: boolean;
+  item: InventoryItemDetail;
+  onClose: () => void;
+}) {
+  const data = useData();
+  const toast = useToast();
+  const whole = isWholeUnit(item.unit);
+  const [count, setCount] = useState(1);
+  const [typed, setTyped] = useState('');
+  const [batchId, setBatchId] = useState<string | undefined>();
+  const [petId, setPetId] = useState<string | undefined>();
+  const [prescriptionId, setPrescriptionId] = useState<string | undefined>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<SheetError>(NO_ERROR);
+  const usable = item.batches.filter((b) => b.status !== 'EXPIRED' && b.remainingQuantity > 0);
+  const pets = item.pets.filter((p) => !p.archived);
+  const quantity = whole ? String(count) : typed.trim();
+
+  const close = () => {
+    setCount(1);
+    setTyped('');
+    setBatchId(undefined);
+    setPetId(undefined);
+    setPrescriptionId(undefined);
+    setError(NO_ERROR);
+    onClose();
+  };
+
+  const submit = async () => {
+    if (saving || quantity === '') return;
+    setSaving(true);
+    try {
+      await data.inventory.use({
+        itemId: item.id,
+        quantity,
+        ...(batchId ? { batchId } : {}),
+        ...(prescriptionId ? { prescriptionId } : petId ? { petId } : {}),
+      });
+      toast.show(`${typedQuantityText(quantity, item)} recorded as used`);
+      close();
+    } catch (e) {
+      setError(sheetError(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <BottomSheet visible={visible} title="Record use" onClose={close}>
+      {error.message ? <Banner tone="danger" title="Not recorded" body={error.message} /> : null}
+      {whole ? (
+        <View style={styles.qtyRow}>
+          <AppText variant="label" style={styles.grow}>
+            Quantity
+          </AppText>
+          <Stepper
+            value={count}
+            onChange={setCount}
+            unit={unitText(item.unit, count)}
+            min={1}
+            max={9999}
+            label="Quantity"
+          />
+        </View>
+      ) : (
+        <Field
+          label="Quantity"
+          value={typed}
+          onChangeText={setTyped}
+          placeholder="0"
+          suffix={unitText(item.unit, Number(typed) || 2)}
+          keyboardType="decimal-pad"
+        />
+      )}
+      {error.fields.quantity ? (
+        <AppText variant="caption" color={palette.text.danger}>
+          {error.fields.quantity}
+        </AppText>
+      ) : null}
+      <FieldGroup
+        label="From batch"
+        helper={`${quantityText(item.usableQuantity, item.unit)} usable in total.`}
+        error={error.fields.batchId}
+      >
+        <SelectRow
+          title="Earliest expiry first"
+          subtitle="Takes from the batch that expires soonest"
+          selected={batchId === undefined}
+          onPress={() => setBatchId(undefined)}
+        />
+        {usable.map((b) => (
+          <SelectRow
+            key={b.id}
+            title={batchName(b.batchLabel)}
+            subtitle={`${quantityText(b.remainingQuantity, item.unit)} usable · ${batchExpiryText(b)}`}
+            selected={b.id === batchId}
+            onPress={() => setBatchId(b.id)}
+          />
+        ))}
+      </FieldGroup>
+      {pets.length && !prescriptionId ? (
+        <FieldGroup label="For (optional)" error={error.fields.petId}>
+          <WrapRow>
+            {pets.map((p) => (
+              <PetPill
+                key={p.id}
+                name={p.name}
+                selected={p.id === petId}
+                onPress={() => setPetId(p.id === petId ? undefined : p.id)}
+              />
+            ))}
+          </WrapRow>
+        </FieldGroup>
+      ) : null}
+      {item.prescriptions.length ? (
+        <FieldGroup label="Prescription (optional)" error={error.fields.prescriptionId}>
+          {item.prescriptions.map((rx) => (
+            <SelectRow
+              key={rx.id}
+              title={rx.medicationName}
+              subtitle={rx.petName}
+              selected={rx.id === prescriptionId}
+              onPress={() => setPrescriptionId(rx.id === prescriptionId ? undefined : rx.id)}
+            />
+          ))}
+        </FieldGroup>
+      ) : null}
+      <Button
+        label="Record use"
+        block
+        loading={saving}
+        disabled={quantity === '' || saving}
+        onPress={() => void submit()}
+      />
+    </BottomSheet>
+  );
+}
+
+/**
+ * Figma: Dispose or adjust. IN-03-APP: one batch, with a reason. Dispose takes from a batch with
+ * stock (expired included); Adjust also reaches emptied batches (`includeEmptyBatches`).
+ */
+export function DisposeAdjustSheet({
+  visible,
+  item,
+  mode,
+  onModeChange,
+  onClose,
+}: {
+  visible: boolean;
+  item: InventoryItemDetail;
+  mode: 'dispose' | 'adjust';
+  onModeChange: (mode: 'dispose' | 'adjust') => void;
+  onClose: () => void;
+}) {
+  const data = useData();
+  const toast = useToast();
+  const whole = isWholeUnit(item.unit);
+  const all = useLiveQuery(
+    INVENTORY_TABLES,
+    async (d) =>
+      visible && mode === 'adjust'
+        ? (await d.inventory.get(item.id, { includeEmptyBatches: true })).batches
+        : null,
+    [item.id, visible, mode],
+  );
+  const candidates: StockBatch[] =
+    mode === 'adjust'
+      ? (all.data ?? item.batches)
+      : item.batches.filter((b) => b.remainingQuantity > 0);
+  const [batchId, setBatchId] = useState<string | undefined>();
+  const [count, setCount] = useState(1);
+  const [typed, setTyped] = useState('');
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<SheetError>(NO_ERROR);
+  const fallback =
+    mode === 'dispose'
+      ? (candidates.find((b) => b.status === 'EXPIRED') ?? candidates[0])
+      : candidates[0];
+  const batch = candidates.find((b) => b.id === batchId) ?? fallback;
+  const amount = whole ? String(count) : typed.trim();
+  const ready = batch !== undefined && amount !== '' && amount !== '0' && reason.trim() !== '';
+
+  const reset = () => {
+    setBatchId(undefined);
+    setCount(1);
+    setTyped('');
+    setReason('');
+    setError(NO_ERROR);
+  };
+  const close = () => {
+    reset();
+    onClose();
+  };
+
+  const submit = async () => {
+    if (saving || !ready || batch === undefined) return;
+    setSaving(true);
+    try {
+      if (mode === 'dispose') {
+        await data.inventory.dispose({
+          itemId: item.id,
+          batchId: batch.id,
+          quantity: amount,
+          reason: reason.trim(),
+        });
+        toast.show(`${typedQuantityText(amount, item)} disposed`);
+      } else {
+        await data.inventory.adjust({
+          itemId: item.id,
+          batchId: batch.id,
+          change: amount,
+          reason: reason.trim(),
+        });
+        toast.show('Adjustment saved');
+      }
+      close();
+    } catch (e) {
+      setError(sheetError(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const amountError = mode === 'dispose' ? error.fields.quantity : error.fields.change;
+
+  return (
+    <BottomSheet visible={visible} title="Dispose or adjust" onClose={close}>
+      <SegmentedControl
+        segments={[
+          { value: 'dispose', label: 'Dispose' },
+          { value: 'adjust', label: 'Adjust' },
+        ]}
+        value={mode}
+        onChange={(m) => {
+          reset();
+          onModeChange(m);
+        }}
+        accessibilityLabel="Dispose or adjust"
+      />
+      {error.message ? <Banner tone="danger" title="Not saved" body={error.message} /> : null}
+      {candidates.length > 1 ? (
+        <FieldGroup label="Batch" error={error.fields.batchId}>
+          {candidates.map((b) => (
+            <SelectRow
+              key={b.id}
+              title={batchName(b.batchLabel)}
+              subtitle={
+                b.remainingQuantity > 0
+                  ? `${quantityText(b.remainingQuantity, item.unit)} · ${batchExpiryText(b)}`
+                  : `0 left · ${batchExpiryText(b)}`
+              }
+              selected={b.id === batch?.id}
+              onPress={() => setBatchId(b.id)}
+            />
+          ))}
+        </FieldGroup>
+      ) : null}
+      {batch ? (
+        <FieldGroup label="Batch quantities">
+          <View style={styles.batchCard}>
+            <View style={styles.grow}>
+              <AppText variant="titleS">{batchName(batch.batchLabel)}</AppText>
+              <AppText variant="caption" color={palette.text.secondary}>
+                {batch.remainingQuantity > 0
+                  ? quantityText(batch.remainingQuantity, item.unit)
+                  : '0 left'}{' '}
+                · {batchStatus(batch) === 'expired' ? 'expired' : batchExpiryText(batch)}
+              </AppText>
+            </View>
+            {whole ? (
+              <Stepper
+                value={count}
+                onChange={setCount}
+                unit={unitText(item.unit, count)}
+                min={mode === 'adjust' ? -Math.floor(batch.remainingQuantity) : 1}
+                signed={mode === 'adjust'}
+                label={mode === 'adjust' ? 'Adjustment' : 'Quantity to dispose'}
+              />
+            ) : (
+              <Field
+                label={mode === 'adjust' ? 'Change (±)' : 'Quantity'}
+                value={typed}
+                onChangeText={setTyped}
+                placeholder={mode === 'adjust' ? '-2 or +1.5' : '0'}
+                suffix={unitText(item.unit, 2)}
+                keyboardType="numbers-and-punctuation"
+                style={styles.narrow}
+              />
+            )}
+          </View>
+          {amountError ? (
+            <AppText variant="caption" color={palette.text.danger}>
+              {amountError}
+            </AppText>
+          ) : null}
+        </FieldGroup>
+      ) : null}
+      <Textarea
+        label="Reason"
+        value={reason}
+        onChangeText={setReason}
+        placeholder={
+          mode === 'dispose' ? 'e.g. Expired on 31 Oct' : 'e.g. Found an extra pack in the drawer'
+        }
+        maxLength={500}
+        error={error.fields.reason}
+      />
+      <Button
+        label={mode === 'dispose' ? 'Dispose' : 'Save adjustment'}
+        variant={mode === 'dispose' ? 'destructive' : 'primary'}
+        block
+        loading={saving}
+        disabled={!ready || saving}
+        onPress={() => void submit()}
+      />
+    </BottomSheet>
+  );
+}
+
+/** Figma: Reverse. IN-03-APP: undoes one entry once, as a new linked entry. */
+export function ReverseSheet({
+  visible,
+  item,
+  entry,
+  zone,
+  onAdjustInstead,
+  onClose,
+}: {
+  visible: boolean;
+  item: InventoryItem;
+  entry: StockActivityEntry | null;
+  /** The owner's zone, for the entry's time. */
+  zone: string;
+  onAdjustInstead: () => void;
+  onClose: () => void;
+}) {
+  const data = useData();
+  const toast = useToast();
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | undefined>();
+  if (entry === null) return null;
+  const row = activityRow(entry, item.unit, zone);
+  const blocked = message === REVERSAL_BLOCKED_MESSAGE;
+
+  const close = () => {
+    setMessage(undefined);
+    onClose();
+  };
+
+  const reverse = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await data.inventory.reverse({ itemId: item.id, transactionId: entry.id });
+      toast.show('Entry reversed');
+      close();
+    } catch (e) {
+      const shown = sheetError(e);
+      setMessage(shown.message ?? Object.values(shown.fields)[0]);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const abs = quantityText(Math.abs(entry.quantity), item.unit);
+  return (
+    <BottomSheet
+      visible={visible}
+      title={blocked ? 'Can’t reverse this entry' : 'Reverse this entry?'}
+      onClose={close}
+    >
+      <Card padded="ledger">
+        <LedgerRow type={row.type} detail={row.detail} quantity={row.quantity} />
+      </Card>
+      {message ? <Banner tone={blocked ? 'warning' : 'danger'} body={message} /> : null}
+      {blocked ? (
+        <>
+          <Button
+            label="Adjust instead"
+            icon="sliders"
+            variant="secondary"
+            block
+            onPress={() => {
+              setMessage(undefined);
+              onAdjustInstead();
+            }}
+          />
+          <Button label="Close" variant="ghost" block onPress={close} />
+        </>
+      ) : (
+        <>
+          <AppText variant="bodyM" color={palette.text.secondary}>
+            {entry.quantity < 0 ? `Adds ${abs} back` : `Removes ${abs}`} as a new “Reversed” entry.
+            The original stays in the ledger.
+          </AppText>
+          <Button
+            label="Reverse entry"
+            icon="rotate-ccw"
+            block
+            loading={saving}
+            disabled={saving}
+            onPress={() => void reverse()}
+          />
+          <Button label="Cancel" variant="ghost" block onPress={close} />
+        </>
+      )}
+    </BottomSheet>
+  );
+}
+
+const styles = StyleSheet.create({
+  grow: { flex: 1, gap: 2 },
+  qtyRow: { flexDirection: 'row', alignItems: 'center', gap: space[3] },
+  narrow: { width: 150 },
+  batchCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space[3],
+    paddingVertical: space[3],
+    paddingHorizontal: space[3] + 2,
+    borderRadius: radius.lg,
+    backgroundColor: palette.bg.surface,
+  },
+});
