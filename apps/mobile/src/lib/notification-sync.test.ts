@@ -215,6 +215,35 @@ describe('syncNotifications with the real repository', () => {
   });
 });
 
+describe('syncNotifications: supply reminders (RM-02-IN)', () => {
+  it('hands a supply reminder to the OS once when push is on, and none when off', async () => {
+    // 10:00 on 11 Dec in Manila; the supply is low from creation.
+    const data = await openReadyTestData({ now: new Date('2026-12-11T02:00:00Z') });
+    await data.inventory.create({
+      name: 'Pills',
+      category: 'MEDICATION',
+      unit: 'TABLET',
+      initialQuantity: 3,
+      lowStockThreshold: 5,
+    });
+    await data.reminders.reconcile();
+    const scheduled = new Map<string, Date>();
+    const scheduler: NotificationScheduler = {
+      scheduledIds: async () => [...scheduled.keys()],
+      schedule: async (id, at) => void scheduled.set(id, at),
+      cancel: async (id) => void scheduled.delete(id),
+    };
+    const sync = (pushState: PushState) =>
+      syncNotifications({ reminders: data.reminders, scheduler, pushState });
+
+    expect(await sync('on')).toMatchObject({ scheduled: 1, canceled: 0 });
+    expect(await sync('on')).toMatchObject({ scheduled: 0, canceled: 0 });
+    expect([...scheduled.values()]).toEqual([new Date('2026-12-12T01:00:00.000Z')]);
+    expect(await sync('off')).toMatchObject({ scheduled: 0, canceled: 1 });
+    expect(scheduled.size).toBe(0);
+  });
+});
+
 describe('syncNotifications: rescheduleAll', () => {
   function fake(held: string[]) {
     const calls: string[] = [];
