@@ -174,6 +174,32 @@ describe('reminder pass: stock alert reminders (RM-02-IN)', () => {
     ]);
   });
 
+  it('moves a pending reminder after a zone change made once its first time passed in the new zone', async () => {
+    const data = await setupInventory();
+    await lowSupply(data);
+    await passAt(data, NOW.toISOString());
+    // 12:00Z: 09:00 London on 11 Dec has passed, so the next one is 12 Dec 09:00 London.
+    const { version } = await data.owner.get();
+    await data.owner.update({ version, timeZone: 'Europe/London' });
+    await passAt(data, '2026-12-11T12:00:00Z');
+    expect((await supplyReminders(data.db)).filter((r) => r.state === 'PENDING')).toMatchObject([
+      { trigger_at_utc: '2026-12-12T09:00:00.000Z' },
+    ]);
+  });
+
+  it('moves a pending reminder to a delivery time set between the alert opening and now', async () => {
+    const data = await setupInventory();
+    await lowSupply(data);
+    await passAt(data, NOW.toISOString());
+    // At 12:00 Manila the owner picks 11:00: today's 11:00 has passed, so tomorrow at 11:00.
+    const { version } = await data.reminderPreferences.get();
+    await data.reminderPreferences.update({ version, dateOnlyDeliveryTime: '11:00' });
+    await passAt(data, '2026-12-11T04:00:00Z');
+    expect((await supplyReminders(data.db)).filter((r) => r.state === 'PENDING')).toMatchObject([
+      { trigger_at_utc: '2026-12-12T03:00:00.000Z' },
+    ]);
+  });
+
   it('one reminder for a supply shared by several pets', async () => {
     const data = await setupInventory();
     await lowSupply(data, { petIds: [data.rex.id, data.mochi.id] });
