@@ -26,13 +26,11 @@ export const inventorySource: SourceAdapter = {
     );
     const next = nextDeliveryAt(prefs.dateOnlyDeliveryTime, zone, now).instant;
 
-    return rows.map(
-      (row): DesiredOccurrence => ({
-        source: { kind: 'INVENTORY', id: row.id },
-        occurrenceKey: inventoryAlertKey(row.id),
-        plannedTrigger: next,
-        lateTrigger: next,
-      }),
-    );
+    return rows.map((row): DesiredOccurrence => ({
+      source: { kind: 'INVENTORY', id: row.id },
+      occurrenceKey: inventoryAlertKey(row.id),
+      plannedTrigger: next,
+      lateTrigger: next,
+    }));
   },
 };
