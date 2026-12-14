@@ -89,17 +89,16 @@ This is the integration adapter IN-04 is waiting on. IN-04 is marked Done when t
   the supply check is a guard.) Order by `opened_at`, then `id`.
 - **`occurrenceKey`:** `inventory-alert:{alertId}`. One key per alert, so a new low-stock episode
   is a new alert and a new reminder, while a supply that stays low keeps its one alert.
-- **`plannedTrigger`:** `nextDeliveryAt(dateOnlyDeliveryTime, zone, opened_at).instant`, the
-  first delivery time after the alert opened. It stays the same from pass to pass, so a changed
-  delivery time or zone moves a pending reminder in either direction (builder check: a trigger on
-  the opening day would have been stored as the late fallback, which the engine never moves
-  later).
-  An alert opened before 09:00 reminds at 09:00 that day, and one opened after 09:00 reminds at
-  09:00 the next day.
-- **`lateTrigger`:** `nextDeliveryAt(dateOnlyDeliveryTime, zone, now).instant`, the vaccine
-  adapter's "next delivery time". It is used only when the planned time has passed with no
-  reminder stored, for example an alert opened before this ticket shipped. It is never null: an
-  alert that is still open is always worth one reminder.
+- **`plannedTrigger` and `lateTrigger`:** both are `nextDeliveryAt(dateOnlyDeliveryTime, zone,
+  now).instant`, the next delivery time. The pass runs when an alert opens, so this is the first
+  delivery time after the alert opened. An alert opened before 09:00 reminds at 09:00 that day,
+  and one opened after 09:00 reminds at 09:00 the next day.
+  - It changes only once it has passed, and by then the stored reminder has fired, so a changed
+    delivery time or zone moves a pending reminder in either direction.
+  - *(Final review, 14 Dec 2026: the approved version used the first delivery time after
+    `opened_at`. Once a settings change put that time in the past, the engine kept the old row
+    as a "late adjustment", and the reminder could fire at 01:00 in a new zone. While that time
+    is still ahead, the two formulas give the same instant.)*
 - **No `expiresAt`.**
 - The engine's existing rules then apply unchanged:
   - A delivered key is never reminded again.
