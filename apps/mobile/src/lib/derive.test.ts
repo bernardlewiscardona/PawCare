@@ -1,17 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
-  batchState,
-  consumptionOrder,
   doseStatus,
   dosesOn,
   openVaccineDues,
   prescriptionState,
   scheduledDoseCount,
-  supplyStats,
   visitDisplayStatus,
 } from './derive';
 import { formatAge, formatSignedQuantity, formatTimeRange, parseQuantity } from './format';
-import type { Prescription, Supply, Vaccine, Visit } from './types';
+import type { Prescription, Vaccine, Visit } from './types';
 
 const now = { date: '2026-11-10', time: '09:41' };
 
@@ -113,58 +110,6 @@ describe('openVaccineDues (VC-04)', () => {
       ).map((x) => x.id),
     ).toEqual(['a']);
     expect(openVaccineDues([v({ voidedOn: '2026-11-01' })], 'p')).toEqual([]);
-  });
-});
-
-describe('supply balances (IN-02, IN-04)', () => {
-  const supply: Supply = {
-    id: 's',
-    name: 'Heartworm chews',
-    category: 'Medication',
-    unit: 'piece',
-    illustration: 'bone',
-    petIds: [],
-    alertAt: 2,
-    expiryLeadDays: 30,
-    batches: [
-      { id: 'b1', label: 'HW-0926', expiresOn: '2027-09-30', quantity: 1 },
-      { id: 'b2', label: 'HW-0326', expiresOn: '2026-10-31', quantity: 1 },
-      { id: 'b3', label: 'none', quantity: 0 },
-    ],
-    ledger: [],
-  };
-
-  it('counts expired stock as physical but not usable', () => {
-    expect(supplyStats(supply, '2026-11-10')).toMatchObject({
-      physical: 2,
-      usable: 1,
-      alert: 'low-stock',
-    });
-  });
-
-  it('expires a batch at the start of the day after its date', () => {
-    expect(
-      batchState({ id: 'x', label: 'x', expiresOn: '2026-11-10', quantity: 1 }, 30, '2026-11-10'),
-    ).toBe('expiring');
-    expect(
-      batchState({ id: 'x', label: 'x', expiresOn: '2026-11-09', quantity: 1 }, 30, '2026-11-10'),
-    ).toBe('expired');
-    expect(batchState({ id: 'x', label: 'x', quantity: 1 }, 30, '2026-11-10')).toBe(
-      'unknown-expiry',
-    );
-  });
-
-  it('uses the earliest-expiring usable batch first, unknown expiry last', () => {
-    const order = consumptionOrder(
-      [
-        { id: 'u', label: 'u', quantity: 1 },
-        { id: 'late', label: 'l', expiresOn: '2027-12-01', quantity: 1 },
-        { id: 'soon', label: 's', expiresOn: '2027-01-01', quantity: 1 },
-        { id: 'gone', label: 'g', expiresOn: '2026-01-01', quantity: 1 },
-      ],
-      '2026-11-10',
-    );
-    expect(order.map((b) => b.id)).toEqual(['soon', 'late', 'u']);
   });
 });
 

@@ -5,7 +5,7 @@
 import type { StatusKey } from '@/theme/tokens';
 import type { DoseStatus } from './care-status';
 import { daysBetween } from './format';
-import type { Batch, DoseLog, Pet, Prescription, Supply, Vaccine, Visit } from './types';
+import type { DoseLog, Pet, Prescription, Vaccine, Visit } from './types';
 
 export type Now = { date: string; time: string };
 
@@ -104,54 +104,9 @@ export function openVaccineDues(vaccines: Vaccine[], petId: string | undefined):
     );
 }
 
-export type BatchState = Extract<StatusKey, 'usable' | 'expiring' | 'expired' | 'unknown-expiry'>;
-
-/**
- * A batch expires at the start of the day after its expiry date (IN-02). Unknown expiry counts
- * as usable without implying it is safe.
- */
-export function batchState(batch: Batch, leadDays: number, today: string): BatchState {
-  if (!batch.expiresOn) return 'unknown-expiry';
-  if (batch.expiresOn < today) return 'expired';
-  return daysBetween(today, batch.expiresOn) <= leadDays ? 'expiring' : 'usable';
-}
-
-export type SupplyStats = {
-  physical: number;
-  usable: number;
-  alert?: Extract<StatusKey, 'low-stock' | 'expiring' | 'expired'>;
-  expiredBatches: Batch[];
-};
-
-/** Physical = all remaining batches; usable excludes expired ones (IN-02, IN-04). */
-export function supplyStats(supply: Supply, today: string): SupplyStats {
-  const live = supply.batches.filter((b) => b.quantity > 0);
-  const states = live.map((b) => ({ b, s: batchState(b, supply.expiryLeadDays, today) }));
-  const physical = round(live.reduce((n, b) => n + b.quantity, 0));
-  const usable = round(
-    states.filter((x) => x.s !== 'expired').reduce((n, x) => n + x.b.quantity, 0),
-  );
-  const expiredBatches = states.filter((x) => x.s === 'expired').map((x) => x.b);
-  let alert: SupplyStats['alert'];
-  if (supply.alertAt !== undefined && usable <= supply.alertAt) alert = 'low-stock';
-  else if (expiredBatches.length) alert = 'expired';
-  else if (states.some((x) => x.s === 'expiring')) alert = 'expiring';
-  return { physical, usable, alert, expiredBatches };
-}
-
 /** Avoid binary float drift on decimal quantities (max three places, IN-01). */
 export function round(value: number): number {
   return Math.round(value * 1000) / 1000;
-}
-
-/** Earliest-expiring usable batch first; unknown expiry after dated batches (IN-03). */
-export function consumptionOrder(batches: Batch[], today: string): Batch[] {
-  return batches
-    .filter((b) => b.quantity > 0 && !(b.expiresOn && b.expiresOn < today))
-    .sort(
-      (a, b) =>
-        (a.expiresOn ?? '9999').localeCompare(b.expiresOn ?? '9999') || a.id.localeCompare(b.id),
-    );
 }
 
 export function speciesLabel(pet: Pet): string {

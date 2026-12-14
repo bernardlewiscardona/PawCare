@@ -5,7 +5,7 @@
  * reminders never complete care, and corrections archive/void instead of deleting.
  */
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
-import { round, type Now } from './derive';
+import type { Now } from './derive';
 import { createSeed, DEMO_NOW, type DemoState } from './seed';
 import type {
   CustomReminder,
@@ -14,7 +14,6 @@ import type {
   Owner,
   Pet,
   Prescription,
-  Supply,
   Vaccine,
   Visit,
 } from './types';
@@ -200,92 +199,8 @@ function makeActions(set: Setter) {
         visits: updateIn(s.visits, id, (v) => ({ ...v, status: outcome, outcomeOn: today })),
       })),
 
-    // IN-01 … IN-04: immutable ledger; batch balances change only through new entries.
-    addSupply: (data: Omit<Supply, 'id' | 'batches' | 'ledger'>) => {
-      const id = newId('sup');
-      const opening = {
-        id: newId('l'),
-        type: 'opening' as const,
-        date: today,
-        detail: 'Today · item created',
-        quantity: 0,
-      };
-      set((s) => ({
-        ...s,
-        supplies: [{ ...data, id, batches: [], ledger: [opening] }, ...s.supplies],
-      }));
-      return id;
-    },
-    restock: (
-      id: string,
-      quantity: number,
-      label: string | undefined,
-      expiresOn: string | undefined,
-    ) =>
-      set((s) => ({
-        ...s,
-        supplies: updateIn(s.supplies, id, (sup) => {
-          const batchId = newId('b');
-          const name = label?.trim() || `Restock ${today.slice(5)}`;
-          return {
-            ...sup,
-            batches: [...sup.batches, { id: batchId, label: name, expiresOn, quantity }],
-            ledger: [
-              {
-                id: newId('l'),
-                type: 'restocked',
-                date: today,
-                time: DEMO_NOW.time,
-                detail: `Batch ${name}`,
-                quantity,
-                batchId,
-              },
-              ...sup.ledger,
-            ],
-          };
-        }),
-      })),
-    consume: (id: string, batchId: string, quantity: number, detail: string) =>
-      applyBatch(set, id, batchId, -quantity, 'used', detail),
-    dispose: (id: string, batchId: string, quantity: number, reason: string) =>
-      applyBatch(set, id, batchId, -quantity, 'disposed', reason),
-    adjust: (id: string, batchId: string, delta: number, reason: string) =>
-      applyBatch(set, id, batchId, delta, 'adjusted', reason),
-    /** Compensating entry, created once; the original stays in the ledger. */
-    reverse: (id: string, entryId: string) =>
-      set((s) => ({
-        ...s,
-        supplies: updateIn(s.supplies, id, (sup) => {
-          const entry = sup.ledger.find((l) => l.id === entryId);
-          if (!entry || entry.reversedById || !entry.batchId) return sup;
-          const reversal = {
-            id: newId('l'),
-            type: 'reversed' as const,
-            date: today,
-            time: DEMO_NOW.time,
-            detail: `Reverses ${entry.type} on ${entry.date.slice(8)}/${entry.date.slice(5, 7)}`,
-            quantity: -entry.quantity,
-            batchId: entry.batchId,
-          };
-          return {
-            ...sup,
-            batches: sup.batches.map((b) =>
-              b.id === entry.batchId ? { ...b, quantity: round(b.quantity - entry.quantity) } : b,
-            ),
-            ledger: [
-              reversal,
-              ...sup.ledger.map((l) =>
-                l.id === entryId ? { ...l, reversedById: reversal.id } : l,
-              ),
-            ],
-          };
-        }),
-      })),
-    archiveSupply: (id: string) =>
-      set((s) => ({
-        ...s,
-        supplies: updateIn(s.supplies, id, (sup) => ({ ...sup, archivedOn: today })),
-      })),
+    // IN-01 … IN-04: supplies live in the phone database (src/data); `state.supplies` stays for
+    // the demo inbox and the delete-account summary until RM-04-APP and FN-02.
 
     // RM-04: read state is independent of care; dismiss never changes the source.
     markRead: (id: string) =>
@@ -309,37 +224,6 @@ function makeActions(set: Setter) {
     deleteCustomReminder: (id: string) =>
       set((s) => ({ ...s, customReminders: s.customReminders.filter((r) => r.id !== id) })),
   };
-}
-
-function applyBatch(
-  set: Setter,
-  id: string,
-  batchId: string,
-  delta: number,
-  type: 'used' | 'disposed' | 'adjusted',
-  detail: string,
-) {
-  set((s) => ({
-    ...s,
-    supplies: updateIn(s.supplies, id, (sup) => ({
-      ...sup,
-      batches: sup.batches.map((b) =>
-        b.id === batchId ? { ...b, quantity: Math.max(0, round(b.quantity + delta)) } : b,
-      ),
-      ledger: [
-        {
-          id: newId('l'),
-          type,
-          date: today,
-          time: DEMO_NOW.time,
-          detail,
-          quantity: delta,
-          batchId,
-        },
-        ...sup.ledger,
-      ],
-    })),
-  }));
 }
 
 export type Actions = ReturnType<typeof makeActions>;
